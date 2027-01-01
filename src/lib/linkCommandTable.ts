@@ -23,6 +23,8 @@ export const linkCommandTable = {
 	storySearchV1: { cmd: "story_search_v1", args: ["storyId", "query", "viewerIds", "limit"], policy: "chat" },
 	storySetClockV1: { cmd: "story_set_clock_v1", args: ["input"], policy: "chat" },
 	storySoftDeleteV1: { cmd: "story_soft_delete_v1", args: ["targetKind", "targetIds", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
+	storyPreviewSoloTrashV1: { cmd: "story_preview_solo_trash_v1", args: ["personId"], policy: "host_only" },
+	storyTrashPersonWithSoloV1: { cmd: "story_trash_person_with_solo_v1", args: ["personId", "preview"], policy: "host_only" },
 	memoryUpsertShortTermV1: { cmd: "memory_upsert_short_term_v1", args: ["input"], policy: "chat" },
 	memoryUpsertWorldFactV1: { cmd: "memory_upsert_world_fact_v1", args: ["input"], policy: "chat" },
 	memoryUpsertBeliefV1: { cmd: "memory_upsert_belief_v1", args: ["input"], policy: "chat" },

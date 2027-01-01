@@ -8,6 +8,7 @@ import type {
 	NotifySettingsV1_Serialize as Notify,
 	PersonRecordV1_Serialize as Person,
 	StoryRecordV1_Serialize as Story,
+	SoloStoryTrashPreviewV1,
 } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
 import type { RemoteConnectionState, TaskTransport } from "$/lib/ipc/transport";
@@ -860,6 +861,16 @@ export function createApp(transport: TaskTransport) {
 				await saveFile(file.fileName, new Blob([Uint8Array.from(atob(file.payloadBase64), c => c.charCodeAt(0))], { type: file.mimeType }));
 			} catch (error) {
 				showError(t("error.export"), error);
+			}
+		},
+		async trashPersonWithSoloStories(id: string, preview: SoloStoryTrashPreviewV1) {
+			try {
+				await commands.storyTrashPersonWithSoloV1(id, preview);
+				await Promise.all([readPeople(), this.visibilityChanged()]);
+				return true;
+			} catch (error) {
+				showError(t("error.delete"), error);
+				return false;
 			}
 		},
 		async removePerson(id: string) {

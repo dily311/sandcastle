@@ -222,6 +222,14 @@ pub struct SoftDeleteResultV1 {
     pub permanent: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SoloStoryTrashPreviewV1 {
+    pub story_ids: Vec<String>,
+    pub visibility_epoch: String,
+    pub restore_generation: String,
+}
+
 // ============================================================================
 // 3-Layer + 3-Tier Memory Domain DTOs (Append-Only MVCC)
 // ============================================================================

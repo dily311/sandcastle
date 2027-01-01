@@ -625,6 +625,54 @@ pub fn fork_story(
     story(tx, &child.id)
 }
 
+/// Only direct, unbranched conversations that can be proved to involve this one character.
+/// A removed/deleted cast member or historical participant must not turn a shared story into a solo one.
+pub fn solo_story_ids(tx: &Transaction<'_>, person_id: &str) -> Result<Vec<String>> {
+    if person(tx, person_id)?.kind != "character" {
+        return Err(INVALID);
+    }
+    let mut stmt = tx.prepare(
+        "SELECT s.id FROM story_cast mine JOIN story s ON s.id=mine.story_id
+         WHERE mine.person_id=?1 AND s.deleted_at IS NULL AND s.purged=0
+         AND s.parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM story child WHERE child.parent_id=s.id)
+         AND EXISTS (SELECT 1 FROM person p WHERE p.id=s.persona_id AND p.kind='persona' AND p.deleted_at IS NULL)
+         AND coalesce(json_extract(s.meta_json,'$.daily'),0)=0
+         AND coalesce(json_extract(s.meta_json,'$.fromDaily'),0)=0
+         AND json_extract(s.meta_json,'$.hostId') IS NULL
+         AND NOT EXISTS (SELECT 1 FROM story_cast c WHERE c.story_id=s.id
+             AND c.person_id<>?1 AND c.person_id<>coalesce(s.persona_id,''))
+         AND NOT EXISTS (SELECT 1 FROM event e WHERE e.story_id=s.id AND
+             (e.purged=1 OR e.channel LIKE 'group:%' OR e.channel LIKE 'board:%' OR e.channel='feed'
+              OR (e.actor_id IS NULL AND e.actor_name IS NOT NULL)
+              OR (e.actor_id IS NOT NULL AND e.actor_id<>?1 AND e.actor_id<>coalesce(s.persona_id,''))))
+         AND NOT EXISTS (SELECT 1 FROM event_audience a WHERE a.story_id=s.id
+             AND a.person_id<>?1 AND a.person_id<>coalesce(s.persona_id,''))
+         AND NOT EXISTS (SELECT 1 FROM story_threads r WHERE r.story_id=s.id
+             AND (r.surface_kind IN ('group','board') OR EXISTS (SELECT 1 FROM json_each(r.participant_ids_json) p
+                WHERE p.type<>'text' OR (p.value<>?1 AND p.value<>coalesce(s.persona_id,'')))))
+         ORDER BY s.id",
+    )?;
+    let rows = stmt.query_map([person_id], |r| r.get(0))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Both sets go into the ordinary recoverable trash in one caller-owned write transaction.
+/// Exact revalidation prevents adding a story the person did not confirm or dropping a now-shared one.
+pub fn trash_person_with_solo_stories(
+    tx: &Transaction<'_>,
+    person_id: &str,
+    expected_ids: &[String],
+) -> Result<()> {
+    let mut expected = expected_ids.to_vec();
+    expected.sort();
+    if expected.is_empty() || solo_story_ids(tx, person_id)? != expected {
+        return Err(Error::Domain("SOLO_STORIES_CHANGED"));
+    }
+    soft_delete_all(tx, "story", &expected)?;
+    soft_delete(tx, "person", person_id)?;
+    Ok(())
+}
+
 pub fn soft_delete(tx: &Transaction<'_>, kind: &str, id: &str) -> Result<i64> {
     soft_delete_all(tx, kind, std::slice::from_ref(&id))
 }

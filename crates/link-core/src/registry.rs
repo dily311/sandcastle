@@ -26,6 +26,8 @@ macro_rules! link_commands {
             story_search_v1: Chat call(state, storyId, query, viewerIds, limit) None,
             story_set_clock_v1: Chat call(state, input) Input,
             story_soft_delete_v1: Chat call(state, targetKind, targetIds, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
+            story_preview_solo_trash_v1: HostOnly blocked(state, personId) None,
+            story_trash_person_with_solo_v1: HostOnly blocked(state, personId, preview) None,
             memory_upsert_short_term_v1: Chat call(state, input) None,
             memory_upsert_world_fact_v1: Chat call(state, input) None,
             memory_upsert_belief_v1: Chat call(state, input) None,

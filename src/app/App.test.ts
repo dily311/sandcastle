@@ -3390,6 +3390,83 @@ describe("앱 뼈대", () => {
 			return { transport, page: within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main")) };
 		}
 
+		async function soloTrashFixture() {
+			history.replaceState(null, "", "#/characters");
+			const transport = createMockTransport();
+			const c = transport.commands;
+			const target = await c.storyCreatePersonV1({ kind: "character", name: "Solo target" });
+			const make = async (title: string, meta: object = {}) => {
+				const story = await c.storyCreateV1({ title, personaId: "person-me", clockDriver: "manual", initialClockAtMs: "0", metaJson: JSON.stringify(meta) });
+				await c.storyAddCastMemberV1(story.id, target.id);
+				return story;
+			};
+			const solo = await make("Solo");
+			const shared = await make("Shared");
+			await c.storyAddCastMemberV1(shared.id, "person-yuna");
+			const daily = await make("Daily", { daily: true });
+			const phone = await make("From phone", { fromDaily: true });
+			const parent = await make("Parent");
+			await c.storyAppendEventV1({ storyId: parent.id, channel: "scene", kind: "user", actorId: "person-me", audienceIds: ["person-me", target.id], body: "Branch point" });
+			const child = await c.storyForkV1({ parentStoryId: parent.id, title: "Branch", forkSeq: "1" });
+			await c.storyAddCastMemberV1(child.id, target.id);
+			render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			async function askDelete() {
+				await fireEvent.contextMenu(await page.findByRole("heading", { name: "Solo target", level: 3 }));
+				await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
+				return within(await screen.findByRole("dialog", { name: /Solo target.*삭제할까요/ }));
+			}
+			return { transport, c, target, solo, shared, daily, phone, parent, child, page, askDelete };
+		}
+
+		it("단독 대화만 선택적으로 휴지통으로 이동하고 취소 또는 기본 선택은 대화를 보존한다", async () => {
+			const f = await soloTrashFixture();
+			const mixed = vi.spyOn(f.c, "storyTrashPersonWithSoloV1");
+			const ordinary = vi.spyOn(f.c, "storySoftDeleteV1");
+			let dialog = await f.askDelete();
+			expect(await dialog.findByRole("checkbox", { name: "단독 대화 1개도 휴지통으로 이동" })).not.toBeChecked();
+			await fireEvent.click(dialog.getByRole("button", { name: "취소" }));
+			expect(mixed).not.toHaveBeenCalled();
+			expect(ordinary).not.toHaveBeenCalled();
+			dialog = await f.askDelete();
+			expect(await dialog.findByRole("checkbox", { name: "단독 대화 1개도 휴지통으로 이동" })).not.toBeChecked();
+			await fireEvent.click(dialog.getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(ordinary).toHaveBeenCalledTimes(1));
+			expect(mixed).not.toHaveBeenCalled();
+			expect((await f.c.storyListV1(false)).some(s => s.id === f.solo.id)).toBe(true);
+		});
+
+		it("단독 대화 삭제에 동의하면 확인한 ID만 보내며 공유·폰·분기 이야기는 보존한다", async () => {
+			const f = await soloTrashFixture();
+			const mixed = vi.spyOn(f.c, "storyTrashPersonWithSoloV1");
+			const dialog = await f.askDelete();
+			await fireEvent.click(await dialog.findByRole("checkbox", { name: "단독 대화 1개도 휴지통으로 이동" }));
+			await fireEvent.click(dialog.getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(mixed).toHaveBeenCalledTimes(1));
+			expect(mixed.mock.calls[0][0]).toBe(f.target.id);
+			expect(mixed.mock.calls[0][1].storyIds).toEqual([f.solo.id]);
+			await waitFor(async () => expect((await f.c.storyListPeopleV1(false)).some(p => p.id === f.target.id)).toBe(false));
+			const ids = (await f.c.storyListV1(false)).map(s => s.id);
+			expect(ids).not.toContain(f.solo.id);
+			expect(ids).toEqual(expect.arrayContaining([f.shared.id, f.daily.id, f.phone.id, f.parent.id, f.child.id]));
+		});
+
+		it("확인 이후 다른 인물이 참여하면 단독 대화와 캐릭터 모두 삭제하지 않는다", async () => {
+			const f = await soloTrashFixture();
+			const mixed = vi.spyOn(f.c, "storyTrashPersonWithSoloV1");
+			const ordinary = vi.spyOn(f.c, "storySoftDeleteV1");
+			const dialog = await f.askDelete();
+			await fireEvent.click(await dialog.findByRole("checkbox", { name: "단독 대화 1개도 휴지통으로 이동" }));
+			await f.c.storyAddCastMemberV1(f.solo.id, "person-yuna");
+			await fireEvent.click(dialog.getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(mixed).toHaveBeenCalledTimes(1));
+			await waitFor(() => expect(toasts.some(toast => toast.text === "삭제하지 못했습니다")).toBe(true));
+			expect(ordinary).not.toHaveBeenCalled();
+			expect((await f.c.storyListPeopleV1(false)).some(p => p.id === f.target.id)).toBe(true);
+			expect((await f.c.storyListV1(false)).some(s => s.id === f.solo.id)).toBe(true);
+		});
+
 		it("휴지통으로 이동하는 인물을 즉시 숨기고 실패하면 복구한다", async () => {
 			const { transport, page } = await open("#/characters");
 			let reject!: (error: unknown) => void;
@@ -3442,6 +3519,7 @@ describe("앱 뼈대", () => {
 			const transport = createMockTransport();
 			await transport.commands.appSettingsSetV1({ deletePermanently: true });
 			let reject!: (error: unknown) => void;
+			const preview = vi.spyOn(transport.commands, "storyPreviewSoloTrashV1");
 			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1").mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)));
 			render(App, { transport });
 			await nav();
@@ -3450,6 +3528,9 @@ describe("앱 뼈대", () => {
 			await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
 			const dialog = within(await screen.findByRole("dialog", { name: /Yuna.*삭제할까요/ }));
 			expect(dialog.getByText("영구 삭제합니다. 되돌릴 수 없습니다.")).toBeInTheDocument();
+			expect(dialog.getByText(/단독 대화는 영구 삭제하지 않습니다/)).toBeInTheDocument();
+			expect(dialog.queryByRole("checkbox")).toBeNull();
+			expect(preview).not.toHaveBeenCalled();
 			await fireEvent.click(dialog.getByRole("button", { name: "삭제" }));
 			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
 			expect(await page.findByRole("link", { name: "Yuna" })).toBeInTheDocument();

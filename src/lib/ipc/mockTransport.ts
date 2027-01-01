@@ -249,7 +249,36 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		throw { code: "LINK_NATIVE_REQUIRED", message: "Device Link requires Sandcastle", retryable: false } satisfies IpcErrorV1;
 	};
 	const emptied = new Set<string>();
+	const mockSoloPreview = async (personId: string) => {
+		const person = phase1State.getPerson(personId);
+		if (!person || person.deletedAtMs || person.kind !== "character") throw new Error("VALIDATION_ERROR");
+		const all = await mock.storyListV1(true);
+		const storyIds: string[] = [];
+		for (const story of all) {
+			const meta = JSON.parse(story.metaJson);
+			if (story.deletedAtMs || story.purged || !story.personaId || story.parentId || all.some(s => s.parentId === story.id) || meta.daily || meta.fromDaily || meta.hostId) continue;
+			const permitted = (id: string | null) => id === personId || id === story.personaId;
+			const cast = await mock.storyListCastV1(story.id);
+			if (!cast.some(p => p.personId === personId) || cast.some(p => !permitted(p.personId))) continue;
+			const events = phase1State.getTimelineSnapshot(story.id).events;
+			if (events.some(e => e.purged || (e.actorId ? !permitted(e.actorId) : !!e.actorName) || e.audienceIds.some(id => !permitted(id)) || /^(group:|board:|feed$)/.test(e.channel))) continue;
+			const rooms = await mock.surfaceListThreadsV1(story.id, story.personaId);
+			if (rooms.some(r => r.surfaceKind === "group" || r.surfaceKind === "board" || r.participantIds.some(id => !permitted(id)))) continue;
+			storyIds.push(story.id);
+		}
+		return { storyIds: storyIds.sort(), visibilityEpoch: all[0]?.visibilityEpoch ?? "1", restoreGeneration: all[0]?.restoreGeneration ?? "1" };
+	};
 	const mock: typeof commands = {
+		storyPreviewSoloTrashV1: mockSoloPreview,
+		storyTrashPersonWithSoloV1: async (personId, preview) => {
+			const current = await mockSoloPreview(personId);
+			if ((await mock.appSettingsGetV1()).deletePermanently) throw { code: "SOLO_STORIES_TRASH_REQUIRED", message: "SOLO_STORIES_TRASH_REQUIRED", retryable: false } satisfies IpcErrorV1;
+			if (!preview.storyIds.length || JSON.stringify(current) !== JSON.stringify({ ...preview, storyIds: [...preview.storyIds].sort() })) throw { code: "SOLO_STORIES_CHANGED", message: "SOLO_STORIES_CHANGED", retryable: false } satisfies IpcErrorV1;
+			// The native writer is atomic; the in-memory preview validates the whole fixture first.
+			await phase1State.handlers.storySoftDeleteV1("story", preview.storyIds, preview.visibilityEpoch, preview.restoreGeneration);
+			await phase1State.handlers.storySoftDeleteV1("person", [personId], preview.visibilityEpoch, preview.restoreGeneration);
+			return null;
+		},
 		...createMusicMockHandlers(() => mock),
 		...createActionMockHandlers(requireStoryReady, phase1State, taskBridge),
 		deviceLinkStatusV1: async () => ({

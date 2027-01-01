@@ -27,6 +27,10 @@ export const commands = {
 	storySearchV1: (storyId: string, query: string, viewerIds: string[] | null, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<EventRecordV1_Serialize[]>("story_search_v1", { storyId, query, viewerIds, limit }, options),
 	storySetClockV1: (input: SetClockInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StoryClockSnapshotV1_Serialize>("story_set_clock_v1", { input }, options),
 	storySoftDeleteV1: (targetKind: DeleteTargetKindV1, targetIds: string[], expectedVisibilityEpoch: string | null, expectedRestoreGeneration: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SoftDeleteResultV1>("story_soft_delete_v1", { targetKind, targetIds, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
+	/**  Preview is local-only: it exposes only the exact eligible IDs and the database fence. */
+	storyPreviewSoloTrashV1: (personId: string, options?: InvokeOptions) => __TAURI_INVOKE<SoloStoryTrashPreviewV1>("story_preview_solo_trash_v1", { personId }, options),
+	/**  Local-only mixed soft-trash, never followed by purge even if settings change concurrently. */
+	storyTrashPersonWithSoloV1: (personId: string, preview: SoloStoryTrashPreviewV1, options?: InvokeOptions) => __TAURI_INVOKE<null>("story_trash_person_with_solo_v1", { personId, preview }, options),
 	memoryUpsertShortTermV1: (input: UpsertShortTermNoteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ShortTermNoteV1>("memory_upsert_short_term_v1", { input }, options),
 	memoryUpsertWorldFactV1: (input: UpsertWorldFactInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<WorldFactV1>("memory_upsert_world_fact_v1", { input }, options),
 	memoryUpsertBeliefV1: (input: UpsertBeliefInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterBeliefV1_Serialize>("memory_upsert_belief_v1", { input }, options),
@@ -4813,6 +4817,12 @@ export type SoftDeleteResultV1 = {
 	deletedAtMs: string,
 	/**  `false` means the items are in the trash. */
 	permanent: boolean,
+};
+
+export type SoloStoryTrashPreviewV1 = {
+	storyIds: string[],
+	visibilityEpoch: string,
+	restoreGeneration: string,
 };
 
 export type SpeechInputV1 = SpeechInputV1_Serialize | SpeechInputV1_Deserialize;

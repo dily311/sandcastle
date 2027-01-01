@@ -362,6 +362,49 @@ pub async fn story_soft_delete_v1(
     })
 }
 
+/// Preview is local-only: it exposes only the exact eligible IDs and the database fence.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_preview_solo_trash_v1(state: State<'_, AppState>, person_id: String) -> Result<SoloStoryTrashPreviewV1, IpcErrorV1> {
+    let person_id = required(person_id)?;
+    let store = ready(&state)?;
+    store
+        .db
+        .execute_read(move |tx| {
+            Ok(SoloStoryTrashPreviewV1 {
+                story_ids: s::solo_story_ids(tx, &person_id)?,
+                visibility_epoch: s::current_visibility_epoch(tx)?.to_string(),
+                restore_generation: s::current_restore_generation(tx)?.to_string(),
+            })
+        })
+        .await
+        .map_err(|err| track(&state, err))
+}
+
+/// Local-only mixed soft-trash, never followed by purge even if settings change concurrently.
+#[tauri::command]
+#[specta::specta]
+pub async fn story_trash_person_with_solo_v1(state: State<'_, AppState>, person_id: String, preview: SoloStoryTrashPreviewV1) -> Result<(), IpcErrorV1> {
+    let person_id = required(person_id)?;
+    let ids = ids(preview.story_ids)?;
+    let fence = super::fence(Some(preview.visibility_epoch), Some(preview.restore_generation))?;
+    let store = ready(&state)?.operation().await;
+    let settings = store.settings.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            fence.check_restore_first(tx)?;
+            if settings.get().delete_permanently {
+                return Err(s::StoryCoreError::Domain("SOLO_STORIES_TRASH_REQUIRED"));
+            }
+            s::trash_person_with_solo_stories(tx, &person_id, &ids)
+        })
+        .await
+        .map_err(|err| track(&state, err))?;
+    store.refresh_visibility_epoch().await;
+    Ok(())
+}
+
 // ============================================================================
 // Memory Commands
 // ============================================================================
