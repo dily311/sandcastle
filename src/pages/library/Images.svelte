@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { displayDate } from "$/ui/time";
+	import { styleOf, styleData } from "$/app/imageStyles";
 	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
 	import { createShape } from "$/app/shape.svelte";
@@ -66,6 +67,11 @@
 		for (const pack of app.library.all("sticker_pack")) {
 			owner = pack.id;
 			for (const s of stickersOf(pack)) note(s.blobSha256, "items", `${pack.name} · ${s.label}`);
+		}
+		for (const style of app.library.styles()) {
+			owner = style.id;
+			const own = styleOf(style);
+			note(own.vibePicture ?? null, "items", style.name + " · Vibe Transfer");
 		}
 		for (const s of app.everyStory) {
 			owner = s.id;
@@ -157,6 +163,13 @@
 		for (const pack of app.library.all("sticker_pack")) {
 			const stickers = stickersOf(pack);
 			if (stickers.some(s => s.blobSha256 === sha)) await app.library.save(pack, { dataJson: JSON.stringify({ stickers: stickers.filter(s => s.blobSha256 !== sha) }) });
+		}
+		for (const style of app.library.styles()) {
+			const own = styleOf(style);
+			if (own.vibePicture === sha) {
+				const saved = await app.library.save(style, { dataJson: JSON.stringify(styleData({ ...own, vibePicture: null, pictures: own.pictures.filter(p => p !== sha) })) });
+				if (!saved) throw new Error("Style reference could not be removed");
+			}
 		}
 		for (const story of app.everyStory) {
 			if (assetsOf(story).background === sha) await app.setCover(story.id, null);

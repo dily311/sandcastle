@@ -3,6 +3,7 @@
 	import { untrack } from "svelte";
 	import type { LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 	import { pick } from "$/app/files";
+	import { readNaiMetadata, type MetadataResult } from "$/app/naiMetadata";
 	import { type ImageStyle, styleData, styleOf } from "$/app/imageStyles";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -24,10 +25,15 @@
 	let text = $state(start.text);
 	let negative = $state(start.negative);
 	let pictures = $state.raw(start.pictures);
+	let metadata = $state.raw(start.metadata ?? []);
+	let vibePicture = $state(start.vibePicture ?? null);
+	let metadataStatus = $state<MetadataResult["status"] | null>(null);
+	let reading = $state(false);
+	let registering = $state(false);
 	let busy = $state(false);
 	let removing = $state(false);
 	let large = $state<number | null>(null);
-	const now = $derived<ImageStyle>({ text: text.trim(), negative: negative.trim(), pictures });
+	const now = $derived<ImageStyle>({ text: text.trim(), negative: negative.trim(), pictures, metadata, vibePicture });
 	const written = $derived(JSON.stringify([name.trim(), now]));
 	let last = untrack(() => written);
 	let gone = false;
@@ -38,7 +44,7 @@
 		const [before, using, style] = [last, worn, now];
 		last = written;
 		if (!(await app.library.save(item, { name: name.trim() || item.name, dataJson: JSON.stringify(styleData(style)) }))) return void (last = before);
-		if (using) await wear(style);
+		if (using && (style.text !== app.settings?.media.imageStyle || style.negative !== app.settings?.media.imageNegative)) await wear(style);
 	}
 	autosave(() => written, save);
 	async function add(given?: File[]) {
@@ -51,6 +57,33 @@
 		}
 		busy = false;
 		await save();
+	}
+	async function inspect() {
+		if (reading) return;
+		const [file] = await pick(".png,image/png", false);
+		if (!file) return;
+		reading = true;
+		try {
+			const result = await readNaiMetadata(file);
+			metadataStatus = result.status;
+			if (result.status === "found") {
+				metadata = result.fields;
+				await save();
+			}
+		} finally { reading = false; }
+	}
+	async function registerVibe() {
+		if (registering) return;
+		const [file] = await pick("image/*", false);
+		if (!file) return;
+		registering = true;
+		try {
+			const sha = await app.savePicture(file);
+			if (sha) {
+				vibePicture = sha;
+				await save();
+			}
+		} finally { registering = false; }
 	}
 	async function remove() {
 		gone = true;
@@ -68,6 +101,25 @@
 	<TextField label={t("providers.name")} bind:value={name} />
 	<TextField label={t("media.style")} rows={4} placeholder={t("media.stylePlaceholder")} bind:value={text} />
 	<TextField label={t("media.negative")} rows={2} bind:value={negative} />
+	<div class="examples">
+		<h3>{t("styles.metadata")}</h3>
+		<p>{t("styles.metadataHelp")}</p>
+		{#if metadataStatus && metadataStatus !== "found"}<p role="status">{t("styles.metadata." + metadataStatus as "styles.metadata.missing" | "styles.metadata.unsupported" | "styles.metadata.invalid")}</p>{/if}
+		{#if metadata.length}
+			<dl aria-label={t("styles.metadata")}>
+				{#each metadata as field (field.key)}
+					<dt>{t("styles.metadataField." + field.key as "styles.metadataField.prompt")}</dt><dd>{field.text}</dd>
+				{/each}
+			</dl>
+		{/if}
+		<div class="tools"><Button disabled={reading} onclick={inspect}>{t(reading ? "people.importing" : "styles.readMetadata")}</Button>{#if metadata.length}<Button onclick={() => { metadata = []; metadataStatus = null; }}>{t("styles.clearMetadata")}</Button>{/if}</div>
+	</div>
+	<div class="examples">
+		<h3>{t("styles.vibe")}</h3>
+		<p>{t("styles.vibeHelp")}</p>
+		{#if vibePicture}<div class="vibe"><Picture sha256={vibePicture} thumbnail /></div>{/if}
+		<div class="tools"><Button disabled={registering} onclick={registerVibe}>{t(registering ? "people.importing" : vibePicture ? "styles.changeVibe" : "styles.registerVibe")}</Button>{#if vibePicture}<Button onclick={() => (vibePicture = null)}>{t("styles.removeVibe")}</Button>{/if}</div>
+	</div>
 	<div class="examples">
 		<h3>{t("styles.examples")}</h3>
 		<p>{t("styles.examplesHelp")}</p>
@@ -135,6 +187,39 @@
 		right: var(--space-4);
 		border-radius: var(--radius-control);
 		background-color: var(--color-main);
+	}
+	.tools {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-8);
+	}
+	dl {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		margin: 0;
+		padding: var(--space-8);
+		border-radius: var(--radius-control);
+		background: var(--color-card);
+	}
+	dt {
+		font: var(--text-caption-medium);
+		color: var(--color-text-soft);
+	}
+	dd {
+		margin: 0 0 var(--space-8);
+		font: var(--text-body);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+	.vibe {
+		max-width: var(--width-tile);
+		overflow: hidden;
+		border-radius: var(--radius-control);
+	}
+	.vibe :global(img) {
+		width: 100%;
 	}
 	.actions {
 		display: flex;
