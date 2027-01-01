@@ -233,6 +233,7 @@ fn owned_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
         let entry = entry?;
         let owned = entry.file_name().to_str().is_some_and(|name| {
             matches!(name, "blobs" | "backups" | "logs" | "secrets" | "speech" | "sync-pieces" | "shimeji_assets")
+                || name == crate::music::BGM_DIRECTORY
                 || sync_core::backup::is_spool(name)
                 || ["story.db", "tasks.db"]
                     .iter()
@@ -301,7 +302,7 @@ mod tests {
         .unwrap();
         store.sync_context().blob_put("image/png".into(), "aGk=".into()).await.unwrap();
         store.settings.update(Default::default()).unwrap();
-        for name in ["logs", "backups", "speech"] {
+        for name in ["logs", "backups", "speech", crate::music::BGM_DIRECTORY] {
             fs::create_dir_all(dir.join(name)).unwrap();
             fs::write(dir.join(name).join("old"), "x").unwrap();
         }
@@ -313,6 +314,7 @@ mod tests {
             "music_library.json",
             "music_library.json.tmp",
             "music_library.json.corrupt",
+            "bgm_audio-not-owned.txt",
             ".backup-old.tmp",
             "my-notes.txt",
             "story.db.txt",
@@ -355,7 +357,7 @@ mod tests {
         used_folder(dir.path()).await;
         let done = run_pending(dir.path(), &secrets).unwrap();
         assert_eq!(done, Outcome::Erased { all_secrets_erased: true });
-        assert_eq!(names(dir.path()), ["my-notes.txt", "state", "story.db.txt"]);
+        assert_eq!(names(dir.path()), ["bgm_audio-not-owned.txt", "my-notes.txt", "state", "story.db.txt"]);
         assert_eq!(names(&dir.path().join("state")), ["instance.lock"]);
         for key in ["key-a", "key-pass", "key-drive"] {
             assert!(!secrets.has(key).unwrap());

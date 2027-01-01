@@ -16,7 +16,7 @@ use sync_core::fs_confined::ExternalDir;
 use MusicSourceV1::*;
 
 mod owned;
-pub(crate) use owned::open_owned_bgm;
+pub(crate) use owned::{open_owned_bgm, BGM_DIRECTORY};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
