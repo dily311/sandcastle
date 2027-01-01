@@ -191,6 +191,9 @@ describe("음악 플레이어", () => {
 		await fireEvent.click(await screen.findByRole("button", { name: "설정" }));
 		const settings = within(await screen.findByRole("dialog", { name: "설정" }, { timeout: 10000 }));
 		await fireEvent.click(within(await settings.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "음악" }));
+		expect(await settings.findByRole("heading", { name: "플레이어" })).toBeInTheDocument();
+		expect(settings.queryByRole("combobox", { name: "음악 폴더" })).toBeNull();
+		await fireEvent.click(await settings.findByRole("button", { name: "곡 관리" }));
 		const folders = await settings.findByRole("combobox", { name: "음악 폴더" });
 		await fireEvent.change(folders, { target: { value: folder.id } });
 		expect(await settings.findByRole("button", { name: "first 재생" })).toBeInTheDocument();
@@ -347,7 +350,7 @@ describe("음악 플레이어", () => {
 
 	it("곡을 틀면 구석에 곡 이름만 나타나고, 누르면 플레이어 창이 열리며 음량이 저장된다. 이야기에서는 오른쪽 사이드바의 구석에 있다", async () => {
 		const { transport, mainEl } = await open("#/library");
-		location.hash = "#/settings/music";
+		location.hash = "#/settings/music/tracks";
 		const settings = within(await screen.findByRole("dialog", { name: "설정" }));
 		await fireEvent.click(await settings.findByRole("button", { name: "음악 추가" }));
 		expect(settings.getAllByRole("menuitem").map(x => x.textContent?.trim())).toEqual(["로컬 음악 업로드…", "YouTube 음악 추가"]);
@@ -366,6 +369,7 @@ describe("음악 플레이어", () => {
 		await fireEvent.click(trigger);
 		const player = within(await screen.findByRole("dialog", { name: "음악 플레이어: first" }));
 		expect(player.queryByRole("list")).toBeNull();
+		expect(player.queryByRole("button", { name: "개인 음악 정지" })).toBeNull();
 		await fireEvent.click(player.getByRole("button", { name: "재생목록" }));
 		expect(player.queryByText("로컬")).toBeNull();
 		expect(within(player.getByRole("region", { name: "음악 플레이어" })).getByText("빗소리 모음")).toBeInTheDocument();
@@ -374,6 +378,10 @@ describe("음악 플레이어", () => {
 		await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).music.volume).toBe(35));
 		await fireEvent.click(player.getByRole("button", { name: "반복 안 함" }));
 		expect(player.getByRole("button", { name: "전체 반복" })).toHaveAttribute("aria-pressed", "true");
+		const picked = vi.spyOn(transport.commands, "musicPickFilesV1");
+		await fireEvent.click(player.getByRole("button", { name: "음악 추가" }));
+		await fireEvent.click(player.getByRole("menuitem", { name: "로컬 음악 업로드…" }));
+		await waitFor(() => expect(picked).toHaveBeenCalledOnce());
 		await fireEvent.click(player.getByRole("button", { name: "설정에서 관리" }));
 		const managed = within(await screen.findByRole("dialog", { name: "설정" }));
 		expect(await managed.findByRole("button", { name: "음악 추가" })).toBeInTheDocument();
@@ -508,7 +516,7 @@ describe("설정의 음악", () => {
 		const files = [await c.musicTrackAddLocalV1("C:\\Music\\A\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\B\\song.mp3"), await c.musicTrackAddLocalV1("C:\\Music\\C\\song.mp3")];
 		for (const { id } of files) await c.musicTrackUpdateV1(id, "노래", "가브리엘", "", []);
 		vi.spyOn(c, "musicTrackArtV1").mockImplementation(async id => (id === files[2].id ? null : btoa(id)));
-		await open("#/settings/music", transport);
+		await open("#/settings/music/tracks", transport);
 		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		expect(await main.findAllByRole("button", { name: "노래 재생" })).toHaveLength(3);
 		const rows = within(main.getByRole("list", { name: "곡" })).getAllByRole("listitem");
@@ -524,7 +532,7 @@ describe("설정의 음악", () => {
 		const file = vi.spyOn(c, "musicTrackArtV1").mockResolvedValue("QQ==");
 		URL.createObjectURL ??= () => "blob:picture";
 		vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chosen");
-		await open("#/settings/music", transport);
+		await open("#/settings/music/tracks", transport);
 		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		const art = () => main.getByRole("list", { name: "곡" }).querySelector("img");
 		await waitFor(() => expect(art()?.src).toBe("blob:chosen"));
@@ -672,7 +680,7 @@ describe("설정의 음악", () => {
 		await c.notifySetSettingsV1({ ...(await c.notifyGetSettingsV1()), disguiseMode: true });
 		const yt = await c.musicTrackAddYoutubeV1("https://youtu.be/dQw4w9WgXcQ", "노래");
 		await c.musicTrackAddLocalV1("C:\\Music\\theme.mp3");
-		await open("#/settings/music", transport);
+		await open("#/settings/music/tracks", transport);
 		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		expect(await main.findByRole("button", { name: "노래 재생" })).toBeDisabled();
 		expect(main.getByRole("button", { name: "theme 재생" })).toBeDisabled();
@@ -681,7 +689,7 @@ describe("설정의 음악", () => {
 	});
 
 	it("음악 탭은 글 목록과 따로 그려지고, YouTube 링크는 고치기 전에 확인한다", async () => {
-		const { transport } = await open("#/settings/music");
+		const { transport } = await open("#/settings/music/tracks");
 		const listed = vi.spyOn(transport.commands, "libraryListV1");
 		const main = within(await screen.findByRole("dialog", { name: "설정" }));
 		expect(main.queryByRole("button", { name: "항목 추가" })).toBeNull();
@@ -707,9 +715,10 @@ describe("설정의 음악", () => {
 		const transport = createMockTransport();
 		const folder = (await transport.commands.musicPickFolderV1(true))!;
 		await transport.commands.musicFolderRescanV1(folder.id);
-		await open("#/settings/music", transport);
+		await open("#/settings/music/tracks", transport);
 		const main = within(await screen.findByRole("dialog", { name: "설정" }));
-		await fireEvent.click(main.getByRole("radio", { name: "재생목록" }));
+		await fireEvent.click((await screen.findByRole("button", { name: "뒤로" })));
+		await fireEvent.click(await main.findByRole("button", { name: "재생목록 관리" }));
 		await fireEvent.click(main.getByRole("button", { name: "새 재생목록" }));
 		const naming = within(await screen.findByRole("dialog", { name: "새 재생목록" }));
 		await fireEvent.input(naming.getByRole("textbox"), { target: { value: "전투" } });
@@ -825,6 +834,9 @@ describe("이야기의 BGM", () => {
 		await fireEvent.click(await screen.findByRole("button", { name: "설정" }));
 		const settings = within(await screen.findByRole("dialog", { name: "설정" }, { timeout: 10000 }));
 		await fireEvent.click(within(await settings.findByRole("navigation", { name: "설정 목록" })).getByRole("link", { name: "음악" }));
+		expect(await settings.findByRole("heading", { name: "플레이어" })).toBeInTheDocument();
+		expect(settings.queryByRole("combobox", { name: "음악 폴더" })).toBeNull();
+		await fireEvent.click(await settings.findByRole("button", { name: "곡 관리" }));
 		expect(await settings.findByRole("button", { name: "personal 재생" })).toBeInTheDocument();
 		expect(settings.queryByRole("button", { name: "preview-bgm 재생" })).toBeNull();
 	});

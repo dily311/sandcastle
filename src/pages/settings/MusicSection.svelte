@@ -3,6 +3,8 @@
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import Range from "$/ui/Range.svelte";
+	import Button from "$/ui/Button.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
 	import MusicFolders from "./MusicFolders.svelte";
@@ -10,6 +12,7 @@
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
 
+	let { item }: { item?: string } = $props();
 	const app = useApp();
 	const music = $derived(app.settings?.music ?? DEFAULT_MUSIC);
 	const browser = app.transport.remoteInfo?.mode === "browser";
@@ -24,10 +27,16 @@
 	</div>
 {/snippet}
 
+{#if item === "tracks" || item === "playlists"}
+	<Section title={t(`music.view.${item}`)}>
+		{#key item}
+			{#if item === "tracks" && !browser}<Group><MusicFolders /></Group>{/if}
+			<MusicLibrary view={item} />
+		{/key}
+	</Section>
+{:else}
 <Section title={t("settings.music")}>
 	{#if app.settings}
-	{#if !browser}<Group><MusicFolders /></Group>{/if}
-	<MusicLibrary />
 	<Group title={t("settings.music.player")}>
 		<Row label={t("settings.music.always")} help={t("settings.music.alwaysHelp")}><Switch label={t("settings.music.always")} checked={music.alwaysShown} onchange={alwaysShown => set({ alwaysShown })} /></Row>
 		<Row field label={t("settings.music.volume")}>{@render slide("volume", t("settings.music.volume"), 100, 1, n => `${n}%`)}</Row>
@@ -39,9 +48,13 @@
 			<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeHelp")}><Switch label={t("settings.music.youtube")} checked={music.allowYoutubeEmbed} onchange={allowYoutubeEmbed => set({ allowYoutubeEmbed })} /></Row>
 		{/if}
 	</Group>
-
+	<Group>
+		<Row label={t("music.view.tracks")}><Button aria-label={t("settings.manageOf", { name: t("music.view.tracks") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "tracks" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>
+		<Row label={t("music.view.playlists")}><Button aria-label={t("settings.manageOf", { name: t("music.view.playlists") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "playlists" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>
+	</Group>
 	{/if}
 </Section>
+{/if}
 
 <style>
 	.slide {

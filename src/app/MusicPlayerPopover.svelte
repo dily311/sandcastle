@@ -10,7 +10,7 @@
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
-	import Menu from "$/ui/Menu.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import Range from "$/ui/Range.svelte";
 	import SearchField from "$/ui/SearchField.svelte";
 	import Select from "$/ui/Select.svelte";
@@ -19,6 +19,7 @@
 	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
 	import { useApp } from "./state.svelte";
 	import { holdYoutube } from "./youtubePlace.svelte";
+	import YoutubeDialog from "$/pages/library/YoutubeDialog.svelte";
 
 	let { close }: { close: () => void } = $props();
 	const app = useApp();
@@ -41,6 +42,11 @@
 		await setMusic({ allowYoutubeEmbed: true });
 		if (app.settings?.music.allowYoutubeEmbed) await music.retry();
 	}
+	let linking = $state(false);
+	const adds = $derived<MenuItem[]>([
+		{ label: t("music.upload"), icon: "music", run: () => void music.pickFiles() },
+		{ label: t("music.addYoutubeTitle"), icon: "youtube", run: () => linking = true },
+	]);
 	const track = $derived(music.trackOf(current));
 	let actions = $state<SongActions>();
 	let menu = $state<Menu>();
@@ -137,7 +143,7 @@
 	}
 	function manage() {
 		close();
-		app.router.go({ page: "settings", tab: "music" });
+		app.router.go({ page: "settings", tab: "music", item: "tracks" });
 	}
 </script>
 
@@ -154,7 +160,7 @@
 				<li class="none">{t("common.noMatch")}</li>
 			{/each}
 		</ol>
-		{#if !watched}<div class="foot"><Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button></div>{/if}
+		{#if !watched}<div class="foot"><Menu icon="plus" label={t("music.add")} items={adds} /><Button onclick={manage}><Icon name="library" small />{t("music.manage")}</Button></div>{/if}
 {/snippet}
 
 <!-- Not a button of it: a mouse opened it, and a ring around one of them would only look like a choice. -->
@@ -199,7 +205,6 @@
 			<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
 			<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
 		{/snippet}
-		{#snippet middle()}<IconButton icon="stop" label={t("music.stopPlayer")} disabled={!music.manualActive} onclick={() => music.stop()} />{/snippet}
 		{#snippet after()}
 			<IconButton icon={music.repeat === "one" ? "repeatOne" : "repeat"} label={t(repeatLabel[music.repeat])} aria-pressed={music.repeat !== "off"} onclick={() => (music.repeat = repeatNext[music.repeat])} />
 		<div class="volume">
@@ -218,7 +223,8 @@
 		</div>
 	{/if}
 	<SongActions bind:this={actions} />
-	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
+	{#if linking}<YoutubeDialog onclose={() => linking = false} />{/if}
+	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t("music.add"), icon: "plus", items: adds, separated: !!pressed }, { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
 </div>
 
 <style>
@@ -401,6 +407,8 @@
 	}
 	.foot {
 		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: var(--space-8);
 	}
 	.words {
 		display: flex;

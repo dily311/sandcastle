@@ -14,7 +14,6 @@
 	import ListTools from "$/ui/ListTools.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import NameDialog from "$/ui/NameDialog.svelte";
-	import RadioGroup from "$/ui/RadioGroup.svelte";
 	import Select from "$/ui/Select.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import YoutubeDialog from "./YoutubeDialog.svelte";
@@ -24,8 +23,7 @@
 	const disguised = $derived(!!app.notify?.disguiseMode);
 	$effect(() => void music.refresh());
 
-	const views = ["tracks", "playlists"] as const;
-	let view = $state<(typeof views)[number]>("tracks");
+	let { view }: { view: "tracks" | "playlists" } = $props();
 
 	let query = $state("");
 	let source = $state<"all" | "local" | "youtube">("all");
@@ -103,8 +101,6 @@
 </script>
 
 <div class="music">
-	<RadioGroup label={t("music.views")} value={view} options={views.map(value => ({ value, label: t(`music.view.${value}`) }))} onchange={next => ((view = next), (openList = null))} />
-
 	{#if view === "tracks"}
 		<Select label={t("music.folders")} value={selectedFolder} options={[{ value: "", label: t("music.queueAll") }, ...music.folders.map(one => ({ value: one.id, label: one.name })), { value: "-", label: t("music.noFolder") }]} onchange={id => folder = id} />
 		<ListTools search={t("music.searchTracks")} bind:query changed={source !== "all"} onreset={() => (source = "all")} settings={[{ id: "source", icon: "filter", label: t("music.source"), choices: (["all", "local", "youtube"] as const).map(value => ({ label: t(`music.source.${value}`), checked: source === value, pick: () => (source = value) })) }]}>
