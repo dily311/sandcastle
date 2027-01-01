@@ -56,3 +56,22 @@ it("preserves standalone legacy HTML and ordinary markdown behavior", async () =
 	expect(container.querySelector("strong")).toHaveTextContent("Normal prose");
 	expect(container.querySelector("code")).toHaveTextContent("<div>");
 });
+
+it("preserves legacy raw HTML when a normal code sample follows it, without interpreting the code as HTML", () => {
+	const { container } = render(Rendered, { nodes: [word("<div>Legacy page</div>\n\n```text\nplain example\n```")] });
+	const iframe = container.querySelector("iframe");
+	expect(iframe).not.toBeNull();
+	expect(iframe?.srcdoc).toContain("<div>Legacy page</div>");
+	expect(iframe?.srcdoc).toMatch(/<pre><code[^>]*>plain example/);
+	expect(container.querySelectorAll("iframe")).toHaveLength(1);
+});
+
+it("still splits explicit HTML fences when raw markup accompanies them", () => {
+	const { container } = render(Rendered, { nodes: [word("<div>Outside markup</div>\n\n" + fence("<div>Inside card</div>") + "\n\nAfter")] });
+	const frame = container.querySelector("iframe");
+	expect(container.querySelectorAll("iframe")).toHaveLength(1);
+	expect(frame?.srcdoc).toContain("Inside card");
+	expect(frame?.srcdoc).not.toContain("Outside markup");
+	expect(container.querySelector(".rendered > :first-child")).toHaveTextContent("Outside markup");
+	expect(container.querySelector(".rendered > :last-child")).toHaveTextContent("After");
+});

@@ -59,8 +59,12 @@ export function storyPartsOf(text: string): (Part & { html?: string })[] {
 		if (token.type === "code") hasCode = true;
 		if (token.type === "html" && isPage(token.raw)) hasPage = true;
 	});
-	// Keep legacy raw HTML pages, but never let code examples trigger a whole-message page.
+	// Real raw HTML outside code keeps its legacy page, unless a complete explicit HTML fence
+	// asks us to split the message. Ordinary code in a legacy page stays escaped as code.
 	if (!hasCode) return hasPage ? [{ html: pageOf(text) }] : partsOf(text);
+	if (hasPage && !tokens.some(token => token.type === "code" && fencedPage(token as Tokens.Code) !== null)) {
+		return [{ html: marked.parse(text, { gfm: true, breaks: true, async: false }) }];
+	}
 	const parts: (Part & { html?: string })[] = [];
 	let prose = "";
 	const flush = () => {
