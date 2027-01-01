@@ -448,6 +448,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"people.isDefault": "This is the default persona",
 	"people.deleteTitle": "Delete {name}?",
 	"people.deleteBody": "Moves to the trash. Shared stories stay.",
+	"people.trashing": "Moving {count} to the trash…",
 	"people.deletePermanentBody": "Deleted for good. This cannot be undone.",
 	"card.description": "Description",
 	"card.personality": "Personality",

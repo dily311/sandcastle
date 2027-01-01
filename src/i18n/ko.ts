@@ -446,6 +446,7 @@ export const ko = {
 	"people.isDefault": "기본 페르소나입니다",
 	"people.deleteTitle": "{name}을(를) 삭제할까요?",
 	"people.deleteBody": "휴지통으로 옮깁니다. 함께한 이야기는 남습니다.",
+	"people.trashing": "{count}개 휴지통으로 이동 중…",
 	"people.deletePermanentBody": "영구 삭제합니다. 되돌릴 수 없습니다.",
 	"card.description": "설명",
 	"card.personality": "성격",

@@ -5,11 +5,15 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 
-	let { person, ondeleted, onclose }: { person: Person; ondeleted?: () => void; onclose: () => void } = $props();
+	let { person, ondeleted, onclose, commit }: { person: Person; ondeleted?: () => void; onclose: () => void; commit?: (id: string) => Promise<boolean> } = $props();
 	const app = useApp();
 	async function remove() {
+		// Closing the parent can clear the reactive person prop immediately.
+		const id = person.id;
+		const save = commit ?? ((id: string) => app.removePerson(id));
+		const done = ondeleted;
 		onclose();
-		if (await app.removePerson(person.id)) ondeleted?.();
+		if (await save(id)) done?.();
 	}
 </script>
 

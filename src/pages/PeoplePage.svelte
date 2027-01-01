@@ -28,12 +28,16 @@
 	const app = useApp();
 	const kind = $derived(page === "characters" ? "character" : "persona");
 	const person = $derived(app.person(id ?? null));
+	// Collection-only feedback. Never remove or reinsert a cached record before the engine answers.
+	let pending = $state.raw<{ ids: string[]; scope: string }[]>([]);
+	const scope = $derived(`${kind}:${app.personaEpoch}:${app.visibilityEpoch}:${app.restoreGeneration}`);
+	const pendingIds = $derived(new Set(pending.filter(op => op.scope === scope).flatMap(op => op.ids)));
 	const all = $derived(app.people.filter(p => p.kind === kind).toSorted((a, b) => byName(a.name, b.name)));
 	let query = $state("");
 	const shape = createShape("people", "cards");
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
-		const found = all.filter(p => `${p.name} ${aliasesOf(p).join(" ")} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words) && (only === "" || (only === LOVED ? isFavorite(p) : tagsOf(p).includes(only))));
+		const found = all.filter(p => !pendingIds.has(p.id) && `${p.name} ${aliasesOf(p).join(" ")} ${tagsOf(p).join(" ")}`.toLocaleLowerCase().includes(words) && (only === "" || (only === LOVED ? isFavorite(p) : tagsOf(p).includes(only))));
 		return sort === "name" ? found : found.toSorted((a, b) => lastMet(b) - lastMet(a));
 	});
 	const LOVED = "\0loved";
@@ -61,11 +65,24 @@
 			if (!visible.has(mark)) picked?.delete(mark);
 		}
 	});
+	async function removeFromList(ids: string[]) {
+		if (!ids.length) return false;
+		// Remote/unknown settings and irreversible deletion wait for confirmed success.
+		if (app.transport.remote || app.settings?.deletePermanently !== false) return app.removePeople(ids);
+		const op = { ids, scope };
+		pending = [...pending, op];
+		try {
+			return await app.removePeople(ids);
+		} finally {
+			// On failure, removing only this overlay reveals the current authoritative list.
+			pending = pending.filter(item => item !== op);
+		}
+	}
 	async function removePicked() {
 		const visible = new Set(shown.map(p => p.id));
 		const gone = [...(picked ?? [])].filter(id => visible.has(id));
 		picked = null;
-		if (gone.length) await app.removePeople(gone);
+		if (gone.length) await removeFromList(gone);
 	}
 	const itemsOf = (p: Person): MenuItem[] => [
 		...(p.kind === "character" ? [{ label: t("people.start"), icon: "stories" as const, run: () => void app.startWith(p) }] : []),
@@ -95,6 +112,7 @@
 				{:else}<IconButton icon="plus" label={t("people.newPersona")} onclick={create} />{/if}
 			{/snippet}
 		</ListTools>
+		{#if pendingIds.size}<p class="pending" role="status">{t("people.trashing", { count: String(pendingIds.size) })}</p>{/if}
 		{#if shown.length}
 			<ul class="{shape.now.layout} {page}" style:--width-tile={shape.tile}>
 				{#each shown as p (p.id)}
@@ -123,7 +141,7 @@
 					</li>
 				{/each}
 			</ul>
-		{:else if app.loaded}
+		{:else if app.loaded && !pendingIds.size}
 			<EmptyState icon={all.length ? "search" : page === "characters" ? "characters" : "person"} title={t(all.length ? "common.noMatch" : page === "characters" ? "people.noCharacters" : "people.noPersonas")} body={all.length ? undefined : t(page === "characters" ? "people.noCharactersBody" : "people.noPersonasBody")} />
 		{/if}
 	</Page>
@@ -134,9 +152,13 @@
 	<PickBar count={marks.size} all={shown.length > 0 && shown.every(p => marks.has(p.id))} body={t(app.settings?.deletePermanently ? "people.deletePermanentBody" : "people.deleteBody")} onall={() => (shown.every(p => marks.has(p.id)) ? marks.clear() : shown.forEach(p => marks.add(p.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
 {/snippet}
 
-{#if deleting}<DeletePersonDialog person={deleting} onclose={() => (deleting = null)} />{/if}
+{#if deleting}<DeletePersonDialog person={deleting} commit={id => removeFromList([id])} onclose={() => (deleting = null)} />{/if}
 
 <style>
+	.pending {
+		color: var(--color-text-soft);
+		font: var(--text-caption);
+	}
 	ul {
 		display: grid;
 		grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--width-tile)), 1fr));

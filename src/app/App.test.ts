@@ -3352,6 +3352,107 @@ describe("앱 뼈대", () => {
 			return { transport, page: within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main")) };
 		}
 
+		it("휴지통으로 이동하는 인물을 즉시 숨기고 실패하면 복구한다", async () => {
+			const { transport, page } = await open("#/characters");
+			let reject!: (error: unknown) => void;
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1").mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)));
+			await fireEvent.contextMenu(await page.findByRole("heading", { name: "Yuna", level: 3 }));
+			await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: /Yuna.*삭제할까요/ })).getByRole("button", { name: "취소" }));
+			expect(deleted).not.toHaveBeenCalled();
+			expect(await page.findByRole("link", { name: "Yuna" })).toBeInTheDocument();
+			await fireEvent.contextMenu(await page.findByRole("heading", { name: "Yuna", level: 3 }));
+			await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: /Yuna.*삭제할까요/ })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(page.queryByRole("link", { name: "Yuna" })).toBeNull();
+			expect(await page.findByText("1개 휴지통으로 이동 중…")).toBeInTheDocument();
+			expect((await transport.commands.storyListPeopleV1(false)).some(p => p.id === "person-yuna")).toBe(true);
+			reject({ code: "INVALID", message: "INVALID", retryable: false });
+			expect(await page.findByRole("link", { name: "Yuna" })).toBeInTheDocument();
+			expect(page.queryByText("1개 휴지통으로 이동 중…")).toBeNull();
+			expect(toasts.some(toast => toast.text === "삭제하지 못했습니다")).toBe(true);
+		});
+
+		it("여러 인물의 휴지통 이동은 확인 전에는 진행 상태일 뿐이며 성공하면 실제 목록에 반영한다", async () => {
+			const { transport, page } = await open("#/characters");
+			let release!: () => void;
+			const commit = transport.commands.storySoftDeleteV1;
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1").mockImplementationOnce(async (...args) => {
+				await new Promise<void>(done => (release = done));
+				return commit(...args);
+			});
+			await fireEvent.click(await page.findByRole("button", { name: "여러 개 선택" }));
+			await fireEvent.click(await page.findByRole("button", { name: "Yuna" }));
+			await fireEvent.click(await page.findByRole("button", { name: "Minji" }));
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: "2개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(await page.findByText("2개 휴지통으로 이동 중…")).toBeInTheDocument();
+			expect(page.queryByRole("link", { name: "Yuna" })).toBeNull();
+			expect(page.queryByRole("link", { name: "Minji" })).toBeNull();
+			expect((await transport.commands.storyListPeopleV1(false)).filter(p => ["person-yuna", "person-minji"].includes(p.id))).toHaveLength(2);
+			release();
+			await waitFor(() => expect(page.queryByText("2개 휴지통으로 이동 중…")).toBeNull());
+			expect(page.queryByRole("link", { name: "Yuna" })).toBeNull();
+			expect(page.queryByRole("link", { name: "Minji" })).toBeNull();
+			expect((await transport.commands.storyListPeopleV1(false)).filter(p => ["person-yuna", "person-minji"].includes(p.id))).toHaveLength(0);
+		});
+
+		it("영구 삭제에서는 응답 전에 인물을 숨기지 않는다", async () => {
+			history.replaceState(null, "", "#/characters");
+			const transport = createMockTransport();
+			await transport.commands.appSettingsSetV1({ deletePermanently: true });
+			let reject!: (error: unknown) => void;
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1").mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)));
+			render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			await fireEvent.contextMenu(await page.findByRole("heading", { name: "Yuna", level: 3 }));
+			await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
+			const dialog = within(await screen.findByRole("dialog", { name: /Yuna.*삭제할까요/ }));
+			expect(dialog.getByText("영구 삭제합니다. 되돌릴 수 없습니다.")).toBeInTheDocument();
+			await fireEvent.click(dialog.getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(await page.findByRole("link", { name: "Yuna" })).toBeInTheDocument();
+			expect(page.queryByText("1개 휴지통으로 이동 중…")).toBeNull();
+			reject({ code: "INVALID", message: "INVALID", retryable: false });
+			await waitFor(() => expect(toasts.some(toast => toast.text === "삭제하지 못했습니다")).toBe(true));
+		});
+
+		it("휴지통 이동 실패가 다른 인물 페이지로 이동한 뒤 상태를 되돌리지 않는다", async () => {
+			const { transport, page } = await open("#/characters");
+			let reject!: (error: unknown) => void;
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1").mockImplementationOnce(() => new Promise((_, fail) => (reject = fail)));
+			await fireEvent.click(await page.findByRole("button", { name: "여러 개 선택" }));
+			await fireEvent.click(await page.findByRole("button", { name: "Yuna" }));
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: "1개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(await page.findByText("1개 휴지통으로 이동 중…")).toBeInTheDocument();
+			location.hash = "#/personas";
+			await screen.findByRole("heading", { name: "페르소나", level: 1 });
+			expect(screen.queryByText("1개 휴지통으로 이동 중…")).toBeNull();
+			reject({ code: "INVALID", message: "INVALID", retryable: false });
+			await waitFor(() => expect(toasts.some(toast => toast.text === "삭제하지 못했습니다")).toBe(true));
+			expect(location.hash).toBe("#/personas");
+			expect(screen.queryByRole("link", { name: "Yuna" })).toBeNull();
+			location.hash = "#/characters";
+			expect(await screen.findByRole("link", { name: "Yuna" })).toBeInTheDocument();
+		});
+
+		it("상세 페이지에서 확인한 삭제도 정확한 인물로 전달되고 성공한 뒤 목록으로 이동한다", async () => {
+			const { transport, page } = await open("#/characters/person-yuna");
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1");
+			await fireEvent.click(await page.findByRole("button", { name: "Yuna 메뉴" }));
+			await fireEvent.click(await page.findByRole("menuitem", { name: "삭제…" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: /Yuna.*삭제할까요/ })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(deleted.mock.calls[0].slice(0, 2)).toEqual(["person", ["person-yuna"]]);
+			await waitFor(() => expect(location.hash).toBe("#/characters"));
+			expect(page.queryByRole("link", { name: "Yuna" })).toBeNull();
+		});
+
 		it("인물 목록에서 여러 캐릭터를 확인 후 함께 삭제한다", async () => {
 			const { transport, page } = await open("#/characters");
 			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1");
