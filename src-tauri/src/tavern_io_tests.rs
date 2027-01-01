@@ -480,3 +480,109 @@ fn a_rewritten_introduction_goes_out_with_the_card() {
     assert_eq!(card_of(&person(json!({"creator_notes":"<b>new</b>"})), &[]).creator_notes, "<b>new</b>");
     assert_eq!(card_of(&person(json!({})), &[]).creator_notes, "old");
 }
+
+#[tokio::test]
+async fn standalone_preview_and_overwrite_preserve_existing_identity_and_local_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let card = |description: &str| {
+        decode(
+            json!({"name":"Aria","description":description,"first_mes":"Hi"}).to_string().into_bytes(),
+            "aria.json",
+            ("global", None),
+        )
+        .unwrap()
+    };
+    let (old, _) = commit(&store, card("old"), vec![]).await.unwrap();
+    let old = old.unwrap();
+    let id = old.id.clone();
+    store
+        .db
+        .execute_write(move |tx| {
+            s::update_person(
+                tx,
+                s::UpdatePersonInput {
+                    id: id.clone(),
+                    name: None,
+                    card_json: None,
+                    meta_json: Some(json!({"favorite":true}).to_string()),
+                },
+            )?;
+            s::library_upsert(
+                tx,
+                s::LibraryInput {
+                    id: None,
+                    kind: "lorebook".into(),
+                    name: "Local notes".into(),
+                    scope: "character".into(),
+                    scope_id: Some(id),
+                    enabled: true,
+                    sort_order: 0,
+                    data_json: "{}".into(),
+                    raw_json: None,
+                },
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (other, _) = commit(&store, card("other"), vec![]).await.unwrap();
+    let matches = read(&store, move |tx| conflicts(tx, &card("new"))).await;
+    assert_eq!(matches.len(), 2);
+    let selected = matches.into_iter().find(|x| x.id == old.id).unwrap();
+    let (made, _) = commit_with_overwrite(&store, card("new"), vec![], Some(selected.clone())).await.unwrap();
+    let made = made.unwrap();
+    assert_eq!(made.id, old.id);
+    assert_eq!(serde_json::from_str::<Value>(&made.card_json).unwrap()["description"], "new");
+    assert_eq!(serde_json::from_str::<Value>(&made.meta_json).unwrap()["favorite"], true);
+    let other_id = other.unwrap().id;
+    let (people, items) = read(&store, move |tx| Ok((s::list_people(tx, false)?, s::library_list(tx, None, false)?))).await;
+    assert_eq!(people.len(), 2);
+    assert!(people.iter().any(|p| p.id == other_id && p.card_json.contains("other")));
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].scope_id.as_deref(), Some(old.id.as_str()));
+    assert!(commit_with_overwrite(
+        &store,
+        decode(
+            json!({"name":"Different","first_mes":"Hi"}).to_string().into_bytes(),
+            "aria.json",
+            ("global", None)
+        )
+        .unwrap(),
+        vec![],
+        Some(selected)
+    )
+    .await
+    .is_err());
+}
+
+#[tokio::test]
+async fn standalone_library_preview_matches_kind_scope_and_preserves_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let book = |content: &str| {
+        decode(
+            json!({"entries":{"0":{"uid":0,"key":["a"],"content":content}}}).to_string().into_bytes(),
+            "same.json",
+            ("global", None),
+        )
+        .unwrap()
+    };
+    let (_, rows) = commit(&store, book("old"), vec![]).await.unwrap();
+    let id = rows[0].id.clone();
+    let regex = decode(
+        json!([{"scriptName":"Different","findRegex":"x","replaceString":"y","placement":[2]}])
+            .to_string()
+            .into_bytes(),
+        "same.json",
+        ("global", None),
+    )
+    .unwrap();
+    commit(&store, regex, vec![]).await.unwrap();
+    let matches = read(&store, move |tx| conflicts(tx, &book("new"))).await;
+    assert_eq!(matches.len(), 1);
+    let (_, rows) = commit_with_overwrite(&store, book("new"), vec![], Some(matches[0].clone())).await.unwrap();
+    assert_eq!(rows[0].id, id);
+    assert!(rows[0].data_json.contains("new"));
+    assert_eq!(read(&store, move |tx| s::library_list(tx, None, false)).await.len(), 2);
+}

@@ -1,4 +1,4 @@
-import type { DetectedRegexStatusPanelV1, TavernArchiveCountsV1 as Counts } from "$/lib/bindings";
+import type { DetectedRegexStatusPanelV1, TavernArchiveCountsV1 as Counts, TavernImportInputV1_Deserialize, TavernImportConflictV1 } from "$/lib/bindings";
 import { t } from "$/i18n/index.svelte";
 import type { TaskTransport } from "$/lib/ipc/transport";
 import { showError } from "$/ui/notices.svelte";
@@ -21,6 +21,11 @@ export interface Asked {
 	character: string;
 	answer: (who: { personaId: string; characterId: string } | null) => void;
 }
+export interface Conflict {
+	file: string;
+	matches: TavernImportConflictV1[];
+	answer: (choice: TavernImportConflictV1 | "new" | null) => void;
+}
 export const ACCEPT = ".zip,.charx,.png,.json,.jsonl";
 const HEAD = 64 * 1024;
 const ofItem: Partial<Record<string, Kind>> = { lorebook: "lorebooks", preset: "presets", regex: "regexSets", quick_reply: "quickReplies" };
@@ -30,6 +35,16 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 	let now = $state.raw<{ file: string; done: number; total: number } | null>(null);
 	let report = $state.raw<Report | null>(null);
 	let asked = $state.raw<Asked | null>(null);
+	let conflict = $state.raw<Conflict | null>(null);
+
+	async function checked(input: TavernImportInputV1_Deserialize) {
+		const matches = await commands.tavernPreviewV1(input);
+		if (!matches.length) return commands.tavernImportV1(input);
+		const choice = await new Promise<Parameters<Conflict["answer"]>[0]>(answer => (conflict = { file: input.fileName, matches, answer }));
+		conflict = null;
+		if (!choice) return null;
+		return commands.tavernImportV1(choice === "new" ? input : { ...input, overwrite: choice });
+	}
 
 	async function archive(file: File, into: Report) {
 		const path = await stage(commands, file, sent => (now = { file: file.name, done: sent, total: file.size }));
@@ -61,7 +76,9 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		into.stories.push(storyId);
 	}
 	async function one(file: File, into: Report) {
-		const { createdPerson, createdItems } = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file) });
+		const result = await checked({ fileName: file.name, payloadBase64: await base64(file) });
+		if (!result) return;
+		const { createdPerson, createdItems } = result;
 		if (createdPerson) {
 			into.counts.characters += 1;
 			into.people.push(createdPerson.id);
@@ -82,6 +99,19 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		},
 		get asked() {
 			return asked;
+		},
+		get conflict() {
+			return conflict;
+		},
+		/** The scoped library import uses the same preflight and explicit conflict decision. */
+		async single(input: TavernImportInputV1_Deserialize) {
+			if (now || asked || conflict) return null;
+			now = { file: input.fileName, done: 0, total: 0 };
+			try {
+				return await checked(input);
+			} finally {
+				now = null;
+			}
 		},
 		close: () => void (report = null),
 		/** `quiet` says nothing where a single card is all there was, because its page opens then. */

@@ -43,6 +43,7 @@ export const linkCommandTable = {
 	acceptPartialReplyV1: { cmd: "accept_partial_reply_v1", args: ["attemptId", "expectedVisibilityEpoch", "expectedRestoreGeneration"], policy: "chat" },
 	generateListCacheDiagnosticsV1: { cmd: "generate_list_cache_diagnostics_v1", args: ["storyId", "limit"], policy: "host_only" },
 	providerListModelsV1: { cmd: "provider_list_models_v1", args: ["profileId"], policy: "chat" },
+	tavernPreviewV1: { cmd: "tavern_preview_v1", args: ["input"], policy: "manage" },
 	tavernImportV1: { cmd: "tavern_import_v1", args: ["input"], policy: "manage" },
 	libraryListV1: { cmd: "library_list_v1", args: ["kind", "includeDeleted"], policy: "chat" },
 	libraryUpsertV1: { cmd: "library_upsert_v1", args: ["input"], policy: "manage" },

@@ -119,7 +119,7 @@ export function createApp(transport: TaskTransport) {
 	const agents = new SvelteMap<string, string>();
 	const assistant = createAssistant(commands, tasks, { fence: () => fence(), isRemote: () => Boolean(transport.remote) });
 	const imports = createImports(transport, () => Promise.all([load(), library.load()]));
-	const library = createLibrary(commands, () => sealed());
+	const library = createLibrary(commands, () => sealed(), imports.single);
 	const fonts = createFonts(library, pictures);
 	let settings = $state.raw<Settings | null>(null);
 	let notify = $state.raw<Notify | null>(null);

@@ -75,6 +75,16 @@ pub struct TavernImportInputV1 {
     pub payload_base64: String,
     pub scope: Option<LibraryScopeV1>,
     pub scope_id: Option<String>,
+    /// Explicitly selected active row from a previous preview.
+    pub overwrite: Option<TavernImportConflictV1>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernImportConflictV1 {
+    pub id: String,
+    pub name: String,
+    pub updated_at_ms: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

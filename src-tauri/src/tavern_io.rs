@@ -163,19 +163,115 @@ fn register(tx: &Tx<'_>, assets: &mut s::EntityAssets, images: Vec<(ImageSlot, B
 }
 
 pub type Created = (Option<s::PersonRecord>, Vec<s::LibraryItem>);
-pub async fn commit(store: &StoryStore, decoded: Decoded, mut images: Vec<(ImageSlot, Blob)>) -> s::Result<Created> {
+/// Active rows in the same namespace as the decoded file's primary object.
+pub fn conflicts(tx: &Tx<'_>, decoded: &Decoded) -> s::Result<Vec<TavernImportConflictV1>> {
+    let matched = if let Some(person) = &decoded.person {
+        s::list_people(tx, false)?
+            .into_iter()
+            .filter(|p| p.kind == person.kind && p.name == person.name)
+            .map(|p| TavernImportConflictV1 {
+                id: p.id,
+                name: p.name,
+                updated_at_ms: p.updated_at_ms.to_string(),
+            })
+            .collect()
+    } else if let Some(item) = decoded.items.first() {
+        matching_items(tx, item)?
+            .into_iter()
+            .map(|i| TavernImportConflictV1 {
+                id: i.id,
+                name: i.name,
+                updated_at_ms: i.updated_at.to_string(),
+            })
+            .collect()
+    } else {
+        vec![]
+    };
+    Ok(matched)
+}
+
+fn matching_items(tx: &Tx<'_>, item: &s::LibraryInput) -> s::Result<Vec<s::LibraryItem>> {
+    Ok(s::library_list(tx, Some(&item.kind), false)?
+        .into_iter()
+        .filter(|i| i.name == item.name && i.scope == item.scope && i.scope_id == item.scope_id)
+        .collect())
+}
+
+fn replace_item(item: &mut s::LibraryInput, existing: s::LibraryItem) {
+    item.id = Some(existing.id);
+    item.enabled = existing.enabled;
+    item.sort_order = existing.sort_order;
+    if item.raw_json.is_none() {
+        item.raw_json = Some(item.data_json.clone());
+    }
+}
+
+pub async fn commit(store: &StoryStore, decoded: Decoded, images: Vec<(ImageSlot, Blob)>) -> s::Result<Created> {
+    commit_with_overwrite(store, decoded, images, None).await
+}
+
+pub async fn commit_with_overwrite(
+    store: &StoryStore,
+    decoded: Decoded,
+    mut images: Vec<(ImageSlot, Blob)>,
+    overwrite: Option<TavernImportConflictV1>,
+) -> s::Result<Created> {
     if let Some(avatar) = &decoded.avatar {
         if !images.iter().any(|(slot, _)| *slot == ImageSlot::Avatar) {
             images.push((ImageSlot::Avatar, stage_image(&store.data_dir, avatar)?));
         }
     }
-    let Decoded { person, items, .. } = decoded;
     store
         .db
         .execute_write(move |tx| {
-            let mut person = person.map(|p| s::create_person(tx, p)).transpose()?;
+            if let Some(target) = &overwrite {
+                if !conflicts(tx, &decoded)?.contains(target) {
+                    return Err(s::INVALID);
+                }
+            }
+            let Decoded { person, mut items, .. } = decoded;
+            let mut person = if let Some(p) = person {
+                if let Some(target) = &overwrite {
+                    let previous = s::person(tx, &target.id)?;
+                    let mut meta: Value = serde_json::from_str(&previous.meta_json).map_err(|_| s::INVALID)?;
+                    let patch: Value = serde_json::from_str(p.meta_json.as_deref().unwrap_or("{}")).map_err(|_| s::INVALID)?;
+                    let fields = meta.as_object_mut().ok_or(s::INVALID)?;
+                    for (key, value) in patch.as_object().ok_or(s::INVALID)? {
+                        fields.insert(key.clone(), value.clone());
+                    }
+                    for item in &mut items {
+                        item.scope_id = Some(target.id.clone());
+                        let mut candidates = matching_items(tx, item)?;
+                        if candidates.len() > 1 {
+                            // Never guess which of the character's same-name library entries to replace.
+                            return Err(s::INVALID);
+                        }
+                        if let Some(existing) = candidates.pop() {
+                            replace_item(item, existing);
+                        }
+                    }
+                    Some(s::update_person(
+                        tx,
+                        s::UpdatePersonInput {
+                            id: target.id.clone(),
+                            name: Some(p.name),
+                            card_json: p.card_json,
+                            meta_json: Some(json(meta)?),
+                        },
+                    )?)
+                } else {
+                    Some(s::create_person(tx, p)?)
+                }
+            } else {
+                if let Some(target) = &overwrite {
+                    let item = items.first_mut().ok_or(s::INVALID)?;
+                    let existing = matching_items(tx, item)?.into_iter().find(|i| i.id == target.id).ok_or(s::INVALID)?;
+                    replace_item(item, existing);
+                }
+                None
+            };
             if let Some(created) = person.as_mut().filter(|_| !images.is_empty()) {
-                let mut assets = s::EntityAssets::default();
+                let mut assets = s::EntityAssets::from_meta(&created.meta_json);
                 register(tx, &mut assets, images)?;
                 *created = s::set_person_assets(tx, &created.id, &assets)?;
             }

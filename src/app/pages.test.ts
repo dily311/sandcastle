@@ -28,6 +28,23 @@ async function open(hash: string, transport = createMockTransport()) {
 }
 const saved = { timeout: 2000 };
 
+it("같은 이름의 로어북은 덮어쓸 항목을 선택하기 전까지 변경되지 않는다", async () => {
+	const transport = createMockTransport();
+	const existing = await transport.commands.libraryUpsertV1({ kind: "lorebook", name: "same.json", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ entries: [{ content: "old" }] }) });
+	const { main } = await open("#/world", transport);
+	await main.findByRole("button", { name: "항목 추가" });
+	const event = new Event("drop", { bubbles: true, cancelable: true });
+	Object.assign(event, { dataTransfer: { types: ["Files"], files: [new File(['{"entries":{"0":{"uid":0,"key":["a"],"content":"new"}}}'], "same.json", { type: "application/json" })] } });
+	screen.getByRole("main").querySelector("[data-region=main]")!.dispatchEvent(event);
+	const dialog = within(await screen.findByRole("dialog", { name: "같은 이름의 항목이 있습니다" }));
+	expect(dialog.getByRole("button", { name: "덮어쓰기" })).toBeDisabled();
+	expect((await transport.commands.libraryListV1("lorebook", false)).find(item => item.id === existing.id)?.dataJson).toContain("old");
+	await fireEvent.click(dialog.getByRole("button", { name: /기존 항목 선택/ }));
+	await fireEvent.click(await screen.findByRole("option", { name: /same.json/ }));
+	await fireEvent.click(dialog.getByRole("button", { name: "덮어쓰기" }));
+	await waitFor(async () => expect((await transport.commands.libraryListV1("lorebook", false)).filter(item => item.name === "same.json").map(i => [i.id, i.dataJson])).toEqual([[existing.id, expect.stringContaining("new")]]));
+});
+
 describe("라이브러리의 글", () => {
 	it("문서를 쓰면 저절로 저장되고, 내용으로도 찾는다", async () => {
 		const { transport, main, press, choose } = await open("#/library");

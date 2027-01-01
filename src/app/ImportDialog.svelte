@@ -13,6 +13,8 @@
 	const { imports } = app;
 	/** Going on without being watched. */
 	let hidden = $state(false);
+	let selectedConflict = $state("");
+	$effect(() => { void imports.conflict; selectedConflict = ""; });
 	let converting = $state.raw<{ itemId: string; scriptIndex: number } | null>(null);
 	let converted = $state<string[]>([]);
 	$effect(() => {
@@ -41,7 +43,18 @@
 	}
 </script>
 
-{#if imports.asked}
+{#if imports.conflict}
+	{@const conflict = imports.conflict}
+	<Dialog title={t("tavern.conflict")} onclose={() => conflict.answer(null)}>
+		<p>{t("tavern.conflictBody", { file: conflict.file })}</p>
+		<Picker label={t("tavern.conflictTarget")} value={selectedConflict} options={conflict.matches.map(match => ({ value: match.id, label: `${match.name} · ${new Date(Number(match.updatedAtMs)).toLocaleString()}`, detail: match.id, person: app.person(match.id) ?? undefined }))} onchange={id => (selectedConflict = id)} />
+		<div class="actions">
+			<Button onclick={() => conflict.answer(null)}>{t("tavern.skip")}</Button>
+			<Button look="primary" onclick={() => conflict.answer("new")}>{t("tavern.keepBoth")}</Button>
+			<Button disabled={!selectedConflict} onclick={() => { const match = conflict.matches.find(candidate => candidate.id === selectedConflict); if (match) conflict.answer(match); }}>{t("tavern.overwrite")}</Button>
+		</div>
+	</Dialog>
+{:else if imports.asked}
 	{@const asked = imports.asked}
 	<Dialog title={t("tavern.whose")} onclose={() => asked.answer(null)}>
 		<p>{t("tavern.whoseBody", { file: asked.file, user: asked.user || "?", character: asked.character || "?" })}</p>

@@ -111,10 +111,24 @@ fn preview_regex(input: RegexPreviewInputV1, data: Vec<String>) -> Result<RegexP
     })
 }
 
+/// Read-only import scan: older linked hosts reject the new command instead of accidentally importing.
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_preview_v1(state: State<'_, AppState>, input: TavernImportInputV1) -> Result<Vec<TavernImportConflictV1>, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let decoded = tokio::task::spawn_blocking(move || decode_input(input)).await.map_err(|_| invalid())??;
+    store
+        .db
+        .execute_read(move |tx| tavern_io::conflicts(tx, &decoded))
+        .await
+        .map_err(|e| track(&state, e))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInputV1) -> Result<TavernImportResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let overwrite = input.overwrite.clone();
     let decoded = tokio::task::spawn_blocking(move || decode_input(input)).await.map_err(|_| invalid())??;
     let detected_kind = match decoded.kind {
         t::Kind::Character => TavernDetectedKindV1::Character,
@@ -124,7 +138,9 @@ pub async fn tavern_import_v1(state: State<'_, AppState>, input: TavernImportInp
         t::Kind::QuickReply => TavernDetectedKindV1::QuickReply,
     };
     let alternate_greeting_count = decoded.greetings;
-    let (person, items) = tavern_io::commit(&store, decoded, vec![]).await.map_err(|e| track(&state, e))?;
+    let (person, items) = tavern_io::commit_with_overwrite(&store, decoded, vec![], overwrite)
+        .await
+        .map_err(|e| track(&state, e))?;
     Ok(TavernImportResultV1 {
         detected_kind,
         created_person: person.map(TryInto::try_into).transpose()?,

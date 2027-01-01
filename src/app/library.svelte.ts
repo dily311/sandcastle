@@ -8,12 +8,13 @@ import type {
 import { t } from "$/i18n/index.svelte";
 import { showError } from "$/ui/notices.svelte";
 import { base64, pick } from "./files";
+import type { createImports } from "./imports.svelte";
 import { createWrites } from "./writes";
 import { isStyle } from "./imageStyles";
 import { byName } from "./listing.svelte";
 
 /** Presets, lorebooks, and regexes, and which of them each story uses. */
-export function createLibrary(commands: typeof Commands, sealed: () => { expectedVisibilityEpoch: string; expectedRestoreGeneration: string }) {
+export function createLibrary(commands: typeof Commands, sealed: () => { expectedVisibilityEpoch: string; expectedRestoreGeneration: string }, importOne: ReturnType<typeof createImports>["single"]) {
 	let items = $state.raw<Item[]>([]);
 	let bindings = $state.raw(new Map<string, Binding>());
 
@@ -85,7 +86,9 @@ export function createLibrary(commands: typeof Commands, sealed: () => { expecte
 			const [file] = given ?? (await pick(".json", false));
 			if (!file) return [];
 			try {
-				const { createdItems } = await commands.tavernImportV1({ fileName: file.name, payloadBase64: await base64(file), scope, scopeId });
+				const result = await importOne({ fileName: file.name, payloadBase64: await base64(file), scope, scopeId });
+				if (!result) return [];
+				const { createdItems } = result;
 				await load();
 				return createdItems.filter(i => i.kind === kind);
 			} catch (error) {

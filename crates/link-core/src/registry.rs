@@ -46,6 +46,7 @@ macro_rules! link_commands {
             accept_partial_reply_v1: Chat call(state, attemptId, expectedVisibilityEpoch, expectedRestoreGeneration) Root,
             generate_list_cache_diagnostics_v1: HostOnly blocked(state, storyId, limit) None,
             provider_list_models_v1: Chat call(state, profileId) None,
+            tavern_preview_v1: Manage call(state, input) None,
             tavern_import_v1: Manage call(state, input) None,
             library_list_v1: Chat call(state, kind, includeDeleted) None,
             library_upsert_v1: Manage call(state, input) None,

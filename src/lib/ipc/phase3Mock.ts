@@ -14,6 +14,8 @@ import type {
 	StartGenerateInputV1_Deserialize as StartGenerateInput,
 	StoryLibraryBindingV1_Serialize as StoryLibraryBinding,
 	TavernImportResultV1_Serialize as TavernImportResult,
+	TavernImportInputV1_Deserialize,
+	TavernImportConflictV1,
 	commands,
 } from "$/lib/bindings";
 import phase3Golden from "../../../plans/contracts/phase3-v1.fixtures.json?raw";
@@ -61,6 +63,7 @@ export const phase3Fixtures: Phase3Fixtures = JSON.parse(phase3Golden);
 
 type Phase3Commands = Pick<
 	typeof commands,
+	| "tavernPreviewV1"
 	| "tavernImportV1"
 	| "libraryListV1"
 	| "libraryUpsertV1"
@@ -432,145 +435,131 @@ export function createPhase3MockHandlers(
 		return `${base}-${n}`;
 	}
 
+	async function importFile(input: TavernImportInputV1_Deserialize, preview: boolean): Promise<TavernImportResult & { conflicts?: TavernImportConflictV1[] }> {
+		requireStoryReady();
+		const fileName = requireText(input.fileName, "fileName");
+		const bytes = decodeBase64Bytes(input.payloadBase64);
+		const parsed = extractJsonFromTavernBytes(bytes);
+		const scope: LibraryScope = input.scope ?? "global";
+		const scopeId = normOpt(input.scopeId);
+		const summary = (kind: TavernImportResult["detectedKind"], conflicts: TavernImportConflictV1[]): TavernImportResult & { conflicts: TavernImportConflictV1[] } => ({
+			detectedKind: kind, createdPerson: null, createdItems: [], alternateGreetingCount: 0, conflicts,
+		});
+		const matches = (kind: LibraryKind, name: string) =>
+			items.filter(i => i.kind === kind && i.name === name && i.scope === scope && i.scopeId === scopeId && i.deletedAtMs === null);
+		const check = (candidates: { id: string; name: string; updatedAtMs: string }[]) => {
+			const target = input.overwrite;
+			if (!target) return undefined;
+			const chosen = candidates.find(c => c.id === target.id && c.name === target.name && c.updatedAtMs === target.updatedAtMs);
+			if (!chosen) throw { code: "VALIDATION_ERROR", message: "Stale import target", retryable: false } satisfies IpcErrorV1;
+			return chosen.id;
+		};
+		const toConflict = ({ id, name, updatedAtMs }: { id: string; name: string; updatedAtMs: string }) => ({ id, name, updatedAtMs });
+		const libraryImport = (kind: "preset" | "regex" | "lorebook" | "quick_reply", name: string, data: string, raw: string): TavernImportResult & { conflicts?: TavernImportConflictV1[] } => {
+			const candidates = matches(kind, name);
+			if (preview) return summary(kind, candidates.map(toConflict));
+			const id = check(candidates);
+			const existing = candidates.find(i => i.id === id);
+			const item = existing ?? createLibraryItem(kind, name, scope, scopeId, data, raw);
+			if (existing) Object.assign(existing, { dataJson: data, rawJson: raw, updatedAtMs: nowMs() });
+			return { detectedKind: kind, createdPerson: null, createdItems: [structuredClone(item)], alternateGreetingCount: 0 };
+		};
+
+		// Regex script array import
+		if (Array.isArray(parsed)) {
+			const scripts = parsed.filter(entry => isRecord(entry) && typeof entry.findRegex === "string");
+			if (!scripts.length) throwTavernParseError("array payload did not contain supported regex scripts");
+			const raw = JSON.stringify(scripts);
+			return libraryImport("regex", fileName, raw, raw);
+		}
+
+		if (!isRecord(parsed)) {
+			throwTavernParseError("expected JSON object or regex script array");
+		}
+
+		const rawJson = JSON.stringify(parsed);
+
+		// Character card V2/V3 (or flat V1 with name + first_mes)
+		const isCharSpec =
+			parsed.spec === "chara_card_v2" ||
+			parsed.spec === "chara_card_v3" ||
+			(isRecord(parsed.data) && typeof parsed.data.name === "string" && (typeof parsed.data.first_mes === "string" || typeof parsed.data.description === "string")) ||
+			(typeof parsed.name === "string" && typeof parsed.first_mes === "string");
+		if (isCharSpec) {
+			const data = isRecord(parsed.data) ? parsed.data : parsed;
+			const name = normOpt(typeof data.name === "string" ? data.name : null);
+			if (!name) throwTavernParseError("character card missing name");
+			const candidates = (await phase1.handlers.storyListPeopleV1(false)).filter(p => p.kind === "character" && p.name === name);
+			if (preview) return summary("character", candidates.map(toConflict));
+			const existingId = check(candidates);
+			const alternateGreetings = Array.isArray(data.alternate_greetings)
+				? data.alternate_greetings.filter((g): g is string => typeof g === "string")
+				: [];
+			const cardObj: Record<string, unknown> = {};
+			for (const key of ["description", "personality", "scenario", "first_mes", "mes_example", "system_prompt"]) {
+				if (typeof data[key] === "string") cardObj[key] = data[key];
+			}
+			if (alternateGreetings.length > 0) cardObj.alternate_greetings = alternateGreetings;
+
+			const createdPerson: PersonRecord = existingId ? await phase1.handlers.storyUpdatePersonV1({ id: existingId, name, cardJson: JSON.stringify(cardObj) }) : phase1.addInternalPerson({
+				id: makeUniquePersonId(name),
+				kind: "character",
+				name,
+				cardJson: JSON.stringify(cardObj),
+				metaJson: "{}",
+			});
+
+			const createdItems: LibraryItem[] = [];
+			if (isRecord(data.character_book) && (Array.isArray(data.character_book.entries) || isRecord(data.character_book.entries))) {
+				const bookRaw = data.character_book.entries;
+				const bookEntries = Array.isArray(bookRaw) ? bookRaw : Object.values(bookRaw);
+				const bookName = normOpt(typeof data.character_book.name === "string" ? data.character_book.name : null) ?? `${name} Lorebook`;
+				createdItems.push(
+					createLibraryItem(
+						"lorebook",
+						bookName,
+						input.scope ?? "character",
+						scopeId ?? createdPerson.id,
+						JSON.stringify({ entries: bookEntries }),
+						JSON.stringify(data.character_book),
+					),
+				);
+			}
+
+			return {
+				detectedKind: "character",
+				createdPerson,
+				createdItems: structuredClone(createdItems),
+				alternateGreetingCount: alternateGreetings.length,
+			};
+		}
+
+		// Single regex script
+		if (typeof parsed.findRegex === "string" || typeof parsed.scriptName === "string") {
+			return libraryImport("regex", fileName, rawJson, rawJson);
+		}
+
+		// Quick Reply set
+		if (Array.isArray(parsed.qrList)) {
+			return libraryImport("quick_reply", fileName, rawJson, rawJson);
+		}
+
+		// Lorebook / World Info
+		if (Array.isArray(parsed.entries) || isRecord(parsed.entries)) {
+			const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : Object.values(parsed.entries);
+			return libraryImport("lorebook", fileName, JSON.stringify({ entries: rawEntries }), rawJson);
+		}
+
+		// Preset / Chat Completion
+		if (Array.isArray(parsed.prompts) || Array.isArray(parsed.prompt_order) || typeof parsed.temperature === "number") {
+			return libraryImport("preset", fileName, rawJson, rawJson);
+		}
+
+		throwTavernParseError("unrecognized SillyTavern asset schema");
+	}
 	return {
-		tavernImportV1: async input => {
-			requireStoryReady();
-			const fileName = requireText(input.fileName, "fileName");
-			const bytes = decodeBase64Bytes(input.payloadBase64);
-			const parsed = extractJsonFromTavernBytes(bytes);
-			const scope: LibraryScope = input.scope ?? "global";
-			const scopeId = normOpt(input.scopeId);
-
-			// Regex script array import
-			if (Array.isArray(parsed)) {
-				const createdItems: LibraryItem[] = [];
-				for (const entry of parsed) {
-					if (isRecord(entry) && typeof entry.findRegex === "string") {
-						const name = normOpt(typeof entry.scriptName === "string" ? entry.scriptName : null) ?? fileName;
-						const raw = JSON.stringify(entry);
-						createdItems.push(createLibraryItem("regex", name, scope, scopeId, raw, raw));
-					}
-				}
-				if (createdItems.length === 0) {
-					throwTavernParseError("array payload did not contain supported regex scripts");
-				}
-				return {
-					detectedKind: "regex",
-					createdPerson: null,
-					createdItems: structuredClone(createdItems),
-					alternateGreetingCount: 0,
-				};
-			}
-
-			if (!isRecord(parsed)) {
-				throwTavernParseError("expected JSON object or regex script array");
-			}
-
-			const rawJson = JSON.stringify(parsed);
-
-			// Character card V2/V3 (or flat V1 with name + first_mes)
-			const isCharSpec =
-				parsed.spec === "chara_card_v2" ||
-				parsed.spec === "chara_card_v3" ||
-				(isRecord(parsed.data) && typeof parsed.data.name === "string" && (typeof parsed.data.first_mes === "string" || typeof parsed.data.description === "string")) ||
-				(typeof parsed.name === "string" && typeof parsed.first_mes === "string");
-			if (isCharSpec) {
-				const data = isRecord(parsed.data) ? parsed.data : parsed;
-				const name = normOpt(typeof data.name === "string" ? data.name : null);
-				if (!name) throwTavernParseError("character card missing name");
-				const alternateGreetings = Array.isArray(data.alternate_greetings)
-					? data.alternate_greetings.filter((g): g is string => typeof g === "string")
-					: [];
-				const cardObj: Record<string, unknown> = {};
-				for (const key of ["description", "personality", "scenario", "first_mes", "mes_example", "system_prompt"]) {
-					if (typeof data[key] === "string") cardObj[key] = data[key];
-				}
-				if (alternateGreetings.length > 0) cardObj.alternate_greetings = alternateGreetings;
-
-				const createdPerson: PersonRecord = phase1.addInternalPerson({
-					id: makeUniquePersonId(name),
-					kind: "character",
-					name,
-					cardJson: JSON.stringify(cardObj),
-					metaJson: "{}",
-				});
-
-				const createdItems: LibraryItem[] = [];
-				if (isRecord(data.character_book) && (Array.isArray(data.character_book.entries) || isRecord(data.character_book.entries))) {
-					const bookRaw = data.character_book.entries;
-					const bookEntries = Array.isArray(bookRaw) ? bookRaw : Object.values(bookRaw);
-					const bookName = normOpt(typeof data.character_book.name === "string" ? data.character_book.name : null) ?? `${name} Lorebook`;
-					createdItems.push(
-						createLibraryItem(
-							"lorebook",
-							bookName,
-							input.scope ?? "character",
-							scopeId ?? createdPerson.id,
-							JSON.stringify({ entries: bookEntries }),
-							JSON.stringify(data.character_book),
-						),
-					);
-				}
-
-				return {
-					detectedKind: "character",
-					createdPerson,
-					createdItems: structuredClone(createdItems),
-					alternateGreetingCount: alternateGreetings.length,
-				};
-			}
-
-			// Single regex script
-			if (typeof parsed.findRegex === "string" || typeof parsed.scriptName === "string") {
-				const name = normOpt(typeof parsed.scriptName === "string" ? parsed.scriptName : null) ?? fileName;
-				const item = createLibraryItem("regex", name, scope, scopeId, rawJson, rawJson);
-				return {
-					detectedKind: "regex",
-					createdPerson: null,
-					createdItems: [structuredClone(item)],
-					alternateGreetingCount: 0,
-				};
-			}
-
-			// Quick Reply set
-			if (Array.isArray(parsed.qrList)) {
-				const name = normOpt(typeof parsed.name === "string" ? parsed.name : null) ?? fileName;
-				const item = createLibraryItem("quick_reply", name, scope, scopeId, rawJson, rawJson);
-				return {
-					detectedKind: "quick_reply",
-					createdPerson: null,
-					createdItems: [structuredClone(item)],
-					alternateGreetingCount: 0,
-				};
-			}
-
-			// Lorebook / World Info
-			if (Array.isArray(parsed.entries) || isRecord(parsed.entries)) {
-				const rawEntries = Array.isArray(parsed.entries) ? parsed.entries : Object.values(parsed.entries);
-				const name = normOpt(typeof parsed.name === "string" ? parsed.name : null) ?? fileName;
-				const item = createLibraryItem("lorebook", name, scope, scopeId, JSON.stringify({ entries: rawEntries }), rawJson);
-				return {
-					detectedKind: "lorebook",
-					createdPerson: null,
-					createdItems: [structuredClone(item)],
-					alternateGreetingCount: 0,
-				};
-			}
-
-			// Preset / Chat Completion
-			if (Array.isArray(parsed.prompts) || Array.isArray(parsed.prompt_order) || typeof parsed.temperature === "number") {
-				const name = normOpt(typeof parsed.name === "string" ? parsed.name : null) ?? fileName;
-				const item = createLibraryItem("preset", name, scope, scopeId, rawJson, rawJson);
-				return {
-					detectedKind: "preset",
-					createdPerson: null,
-					createdItems: [structuredClone(item)],
-					alternateGreetingCount: 0,
-				};
-			}
-
-			throwTavernParseError("unrecognized SillyTavern asset schema");
-		},
+		tavernPreviewV1: async input => (await importFile(input, true)).conflicts ?? [],
+		tavernImportV1: async input => importFile(input, false),
 
 		libraryListV1: async (kind, includeDeleted) => {
 			requireStoryReady();

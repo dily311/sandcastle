@@ -21,6 +21,7 @@ afterEach(() => {
 describe("createImports 정규식 상태창 감지", () => {
 	it("단일 파일과 아카이브에서 생성된 정규식 ID를 중복 제거해 일괄 감지한다", async () => {
 		const transport = createMockTransport();
+		vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([]);
 		const reload = vi.fn(async () => {});
 		vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue({
 			detectedKind: "character",
@@ -103,6 +104,7 @@ describe("createImports 정규식 상태창 감지", () => {
 
 	it("quiet=true라도 상태창 후보가 감지되면 결과 대화상자 보고서를 숨기지 않는다", async () => {
 		const transport = createMockTransport();
+		vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([]);
 		const reload = vi.fn(async () => {});
 		vi.spyOn(transport.commands, "tavernImportV1").mockResolvedValue({
 			detectedKind: "character",
@@ -145,6 +147,7 @@ describe("createImports 정규식 상태창 감지", () => {
 
 	it("감지 IPC가 실패해도 가져오기를 실패 처리하지 않고 정상 완료한다", async () => {
 		const transport = createMockTransport();
+		vi.spyOn(transport.commands, "tavernPreviewV1").mockResolvedValue([]);
 		const reload = vi.fn(async () => {});
 		vi.spyOn(transport.commands, "tavernImportArchiveV1").mockResolvedValue({
 			kind: "user_folder",

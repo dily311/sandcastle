@@ -51,6 +51,8 @@ export const commands = {
 	acceptPartialReplyV1: (attemptId: string, expectedVisibilityEpoch: string, expectedRestoreGeneration: string, options?: InvokeOptions) => __TAURI_INVOKE<AcceptPartialReplyResultV1_Serialize>("accept_partial_reply_v1", { attemptId, expectedVisibilityEpoch, expectedRestoreGeneration }, options),
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
+	/**  Read-only import scan: older linked hosts reject the new command instead of accidentally importing. */
+	tavernPreviewV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportConflictV1[]>("tavern_preview_v1", { input }, options),
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
 	libraryListV1: (kind: LibraryKindV1 | null, includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("library_list_v1", { kind, includeDeleted }, options),
 	libraryUpsertV1: (input: UpsertLibraryItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize>("library_upsert_v1", { input }, options),
@@ -6324,6 +6326,12 @@ export type TavernImportChatJsonlResultV1 = {
 	importedSwipes: number,
 };
 
+export type TavernImportConflictV1 = {
+	id: string,
+	name: string,
+	updatedAtMs: string,
+};
+
 export type TavernImportInputV1 = TavernImportInputV1_Serialize | TavernImportInputV1_Deserialize;
 
 export type TavernImportInputV1_Deserialize = {
@@ -6332,6 +6340,8 @@ export type TavernImportInputV1_Deserialize = {
 	payloadBase64: string,
 	scope?: LibraryScopeV1 | null,
 	scopeId?: string | null,
+	/**  Explicitly selected active row from a previous preview. */
+	overwrite?: TavernImportConflictV1 | null,
 };
 
 export type TavernImportInputV1_Serialize = {
@@ -6340,6 +6350,8 @@ export type TavernImportInputV1_Serialize = {
 	payloadBase64: string,
 	scope: LibraryScopeV1 | null,
 	scopeId: string | null,
+	/**  Explicitly selected active row from a previous preview. */
+	overwrite: TavernImportConflictV1 | null,
 };
 
 export type TavernImportResultV1 = TavernImportResultV1_Serialize | TavernImportResultV1_Deserialize;
