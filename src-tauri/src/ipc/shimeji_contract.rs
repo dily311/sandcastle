@@ -125,6 +125,7 @@ pub struct ShimejiAssetInfoV1 {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiWidgetViewV1 {
+    pub menu_side: Option<ShimejiMenuSideV1>,
     pub sprites: ShimejiSpritesV1,
     pub scale: f64,
     pub reduced_motion: bool,
@@ -134,9 +135,18 @@ pub struct ShimejiWidgetViewV1 {
     pub revision: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ShimejiMenuSideV1 {
+    Left,
+    Right,
+    Overlay,
+}
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShimejiWidgetActionV1 {
+    OpenMenu,
+    CloseMenu,
     Step { delta: f64 },
     DragStart,
     DragMove,

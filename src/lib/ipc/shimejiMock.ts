@@ -20,7 +20,7 @@ export function createShimejiMock(): Actions {
 		shimejiEnvelopeOpenV1: async () => [],
 		shimejiSettingsGetV1: async () => list(),
 		shimejiFriendAddV1: async characterId => {
-			if (saved.some(f => f.settings.characterId === characterId)) throw { code: "SHIMEJI_DUPLICATE_FRIEND" };
+			if (characterId && saved.some(f => f.settings.characterId === characterId)) throw { code: "SHIMEJI_DUPLICATE_FRIEND" };
 			const at = [0,1,2,3].find(at => !saved.some(f => f.slot === at));
 			if (at === undefined) throw { code: "SHIMEJI_FRIEND_LIMIT" };
 			saved.push({ slot: at, settings: defaults(characterId, at) });
@@ -29,11 +29,7 @@ export function createShimejiMock(): Actions {
 		shimejiFriendRemoveV1: async at => { get(at); saved.splice(saved.findIndex(f => f.slot === at), 1); return list(); },
 		shimejiSettingsSetV1: async (at, next) => {
 			const friend = get(at);
-			if (next.characterId !== friend.settings.characterId) {
-				if (friend.settings.characterId || !next.characterId) throw { code: "SHIMEJI_CHARACTER" };
-				if (saved.some(f => f.settings.characterId === next.characterId)) throw { code: "SHIMEJI_DUPLICATE_FRIEND" };
-			}
-			if (next.enabled && !next.characterId) throw { code: "SHIMEJI_CHARACTER" };
+			if (next.characterId && next.characterId !== friend.settings.characterId && saved.some(f => f.slot !== at && f.settings.characterId === next.characterId)) throw { code: "SHIMEJI_DUPLICATE_FRIEND" };
 			if (next.enabled && !next.sprites.still && ![next.sprites.walk, next.sprites.sit, next.sprites.sleep].some(p => p.frames.length)) throw { code: "SHIMEJI_NO_VALID_ASSET" };
 			friend.settings = { ...(structuredClone(next) as Settings), placement: friend.settings.placement };
 			return list();

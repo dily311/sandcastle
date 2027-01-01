@@ -4595,6 +4595,8 @@ export type ShimejiImportAssetInputV1 = {
 	dataB64: string,
 };
 
+export type ShimejiMenuSideV1 = "left" | "right" | "overlay";
+
 export type ShimejiPlacementV1 = {
 	monitorKey: string,
 	relX: number | null,
@@ -4662,11 +4664,12 @@ export type ShimejiSpritesV1_Serialize = {
 	sleep: ShimejiSlotV1_Serialize,
 };
 
-export type ShimejiWidgetActionV1 = { kind: "step"; delta: number | null } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
+export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
 
 export type ShimejiWidgetViewV1 = ShimejiWidgetViewV1_Serialize | ShimejiWidgetViewV1_Deserialize;
 
 export type ShimejiWidgetViewV1_Deserialize = {
+	menuSide?: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Deserialize,
 	scale: number | null,
 	reducedMotion: boolean,
@@ -4677,6 +4680,7 @@ export type ShimejiWidgetViewV1_Deserialize = {
 };
 
 export type ShimejiWidgetViewV1_Serialize = {
+	menuSide: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Serialize,
 	scale: number | null,
 	reducedMotion: boolean,

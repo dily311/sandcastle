@@ -80,7 +80,16 @@ pub async fn shimeji_bring_to_primary_v1(app: AppHandle, state: State<'_, AppSta
 pub async fn shimeji_friend_add_v1(app: AppHandle, state: State<'_, AppState>, character_id: String) -> Result<Vec<ShimejiFriendV1>, IpcErrorV1> {
     #[cfg(windows)]
     {
-        shimeji::edit(&app, &state, Edit::Add(phase1_commands::required(character_id)?)).await
+        shimeji::edit(
+            &app,
+            &state,
+            Edit::Add(if character_id.is_empty() {
+                character_id
+            } else {
+                phase1_commands::required(character_id)?
+            }),
+        )
+        .await
     }
     #[cfg(not(windows))]
     Err(phase1_commands::error("SHIMEJI_UNSUPPORTED"))

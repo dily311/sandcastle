@@ -26,6 +26,35 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); toasts.length = 0; });
 
 describe("desktop companion from the main settings route", () => {
+	it("creates and starts standalone friends with no character link or visible decode budget", async () => {
+		const transport = desktop();
+		const api = transport.commands;
+		const asset = { source: "managedFile" as const, sha256: "a".repeat(64), ext: "png" };
+		vi.spyOn(api, "shimejiImportAssetV1").mockResolvedValue({ asset, frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: "AAAA" });
+		render(App, { transport });
+		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
+		await fireEvent.click(await screen.findByRole("link", { name: "데스크톱 친구" }));
+		const add = await screen.findByRole("button", { name: "친구 추가" });
+		await waitFor(() => expect(add).toBeEnabled());
+		await fireEvent.click(add);
+		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toHaveLength(1));
+		expect((await api.shimejiSettingsGetV1())[0].settings.characterId).toBe("");
+		const start = await screen.findByRole("button", { name: "켜기" });
+		expect(start).toBeDisabled();
+		expect(screen.queryByText(/디코딩 용량/)).toBeNull();
+		vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+			Object.defineProperty(this, "files", { value: [new File(["synthetic"], "still.png", { type: "image/png" })] });
+			this.dispatchEvent(new Event("change"));
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "정지 그림 · 그림 선택" }));
+		await waitFor(() => expect(start).toBeEnabled());
+		await fireEvent.click(start);
+		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toMatchObject([{ slot: 0, settings: { enabled: true, characterId: "", sprites: { still: asset } } }]));
+		await waitFor(() => expect(add).toBeEnabled());
+		await fireEvent.click(add);
+		await waitFor(async () => expect((await api.shimejiSettingsGetV1()).map(f => f.settings.characterId)).toEqual(["", ""]));
+	}, 30000);
+
 	it("adds two independent friends, enables both and addresses individual recovery and removal", async () => {
 		const transport = desktop();
 		const api = transport.commands;
@@ -49,8 +78,9 @@ describe("desktop companion from the main settings route", () => {
 		expect(decode).not.toHaveBeenCalled();
 		async function addAndShow(person: { id: string }, hash: string) {
 			await fireEvent.click(button);
-			await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터" }), { target: { value: person.id } });
-			await fireEvent.click(screen.getByRole("button", { name: "추가" }));
+			const link = await screen.findByRole("combobox", { name: "캐릭터 연결 (선택)" });
+			await waitFor(() => expect(link).toBeEnabled());
+			await fireEvent.change(link, { target: { value: person.id } });
 			const start = await screen.findByRole("button", { name: "켜기" });
 			expect(start).toBeDisabled();
 			const art = screen.getByRole("combobox", { name: /정지 그림 · 캐릭터 그림 사용/ });
@@ -63,7 +93,7 @@ describe("desktop companion from the main settings route", () => {
 		}
 		await addAndShow(mina, "a".repeat(64));
 		await addAndShow(nora, "b".repeat(64));
-		expect(add.mock.calls.map(call => call[0])).toEqual([mina.id, nora.id]);
+		expect(add.mock.calls.map(call => call[0])).toEqual(["", ""]);
 		expect(await api.shimejiSettingsGetV1()).toMatchObject([
 			{ slot: 0, settings: { characterId: mina.id, enabled: true, sprites: { still: { source: "blobRef", sha256: "a".repeat(64) } } } },
 			{ slot: 1, settings: { characterId: nora.id, enabled: true, sprites: { still: { source: "blobRef", sha256: "b".repeat(64) } } } },
@@ -93,7 +123,7 @@ describe("desktop companion from the main settings route", () => {
 	}, 30000);
 
 
-	it("preserves migrated unassigned artwork and allows choosing its character once", async () => {
+	it("preserves migrated artwork and allows optional association and unlinking", async () => {
 		const transport = desktop();
 		const api = transport.commands;
 		const person = await api.storyCreatePersonV1({ name: "Mina", kind: "character" });
@@ -102,19 +132,23 @@ describe("desktop companion from the main settings route", () => {
 		const asset = { source: "blobRef" as const, sha256: "a".repeat(64) };
 		await api.shimejiSettingsSetV1(draft.slot, { ...draft.settings, scale: 1.25, sprites: { ...draft.settings.sprites, still: asset } });
 		vi.spyOn(api, "shimejiFriendAssetV1").mockResolvedValue({ asset, frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: "AAAA" });
-		history.replaceState(null, "", "#/settings/shimeji");
 		render(App, { transport });
+		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
+		await fireEvent.click(await screen.findByRole("link", { name: "데스크톱 친구" }));
 		const edit = await screen.findByRole("button", { name: /\uD3B8\uC9D1$/ });
 		await waitFor(() => expect(edit).toBeEnabled());
 		await fireEvent.click(edit);
-		const character = await screen.findByRole("combobox", { name: "\uCE90\uB9AD\uD130" });
+		const character = await screen.findByRole("combobox", { name: "캐릭터 연결 (선택)" });
 		await waitFor(() => expect(character).toBeEnabled());
 		await fireEvent.change(character, { target: { value: person.id } });
 		const start = await screen.findByRole("button", { name: "\uCF1C\uAE30" });
 		await waitFor(() => expect(start).toBeEnabled());
 		await fireEvent.click(start);
 		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toMatchObject([{ slot: 0, settings: { characterId: person.id, enabled: true, scale: 1.25, sprites: { still: asset } } }]));
-		expect(screen.queryByRole("combobox", { name: "\uCE90\uB9AD\uD130" })).toBeNull();
+		await waitFor(() => expect(screen.getByRole("combobox", { name: "캐릭터 연결 (선택)" })).toBeEnabled());
+		await fireEvent.change(screen.getByRole("combobox", { name: "캐릭터 연결 (선택)" }), { target: { value: "" } });
+		await fireEvent.click(screen.getByRole("button", { name: "변경 적용" }));
+		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toMatchObject([{ slot: 0, settings: { characterId: "", enabled: true, scale: 1.25, sprites: { still: asset } } }]));
 	}, 20000);
 
 	it("bounds friend slots and rejects duplicate character bindings without replacing existing entries", async () => {
@@ -123,7 +157,7 @@ describe("desktop companion from the main settings route", () => {
 		await expect(api.shimejiFriendAddV1("character-0")).rejects.toMatchObject({ code: "SHIMEJI_DUPLICATE_FRIEND" });
 		await expect(api.shimejiFriendAddV1("character-4")).rejects.toMatchObject({ code: "SHIMEJI_FRIEND_LIMIT" });
 		const original = await api.shimejiSettingsGetV1();
-		await expect(api.shimejiSettingsSetV1(0, { ...original[0].settings, characterId: "character-9" })).rejects.toMatchObject({ code: "SHIMEJI_CHARACTER" });
+		await expect(api.shimejiSettingsSetV1(0, { ...original[0].settings, characterId: "character-1" })).rejects.toMatchObject({ code: "SHIMEJI_DUPLICATE_FRIEND" });
 		expect(await api.shimejiSettingsGetV1()).toEqual(original);
 	});
 

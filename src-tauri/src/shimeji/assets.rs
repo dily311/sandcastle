@@ -293,7 +293,9 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
         if total == 0 {
             return Err(fail("SHIMEJI_NO_VALID_ASSET"));
         }
-        validate_character(state, &s.character_id).await?;
+        if !s.character_id.is_empty() {
+            validate_character(state, &s.character_id).await?;
+        }
     }
     Ok(())
 }

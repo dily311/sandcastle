@@ -3,7 +3,10 @@ pub(crate) mod inbox;
 mod placement;
 
 use crate::{
-    ipc::{self, ShimejiFriendV1 as Friend, ShimejiSettingsV1 as Settings, ShimejiWidgetActionV1 as Action, ShimejiWidgetViewV1 as View, SHIMEJI_WINDOWS},
+    ipc::{
+        self, ShimejiFriendV1 as Friend, ShimejiMenuSideV1 as MenuSide, ShimejiSettingsV1 as Settings, ShimejiWidgetActionV1 as Action,
+        ShimejiWidgetViewV1 as View, SHIMEJI_WINDOWS,
+    },
     AppState,
 };
 use placement::Area;
@@ -28,6 +31,7 @@ struct Runtime {
     hidden: bool,
     revision: u32,
     drag: Option<(f64, f64)>,
+    menu_side: Option<MenuSide>,
     area: Option<Area>,
     last_probe: Option<(std::time::Instant, Vec<bool>)>,
 }
@@ -69,9 +73,8 @@ fn decode_file(bytes: &[u8]) -> Result<Vec<Friend>> {
     let mut characters = std::collections::BTreeSet::new();
     for friend in &friends {
         if label(friend.slot).is_err()
-            || (friend.settings.enabled && friend.settings.character_id.is_empty())
             || !slots.insert(friend.slot)
-            || !characters.insert(friend.settings.character_id.clone())
+            || (!friend.settings.character_id.is_empty() && !characters.insert(friend.settings.character_id.clone()))
         {
             return Err(fail("SHIMEJI_IO"));
         }
@@ -154,6 +157,7 @@ fn close(app: &AppHandle, slot: u8) -> Result<()> {
 impl Runtime {
     fn configure(&mut self, app: &AppHandle, slot: u8, s: &Settings) -> Result<()> {
         self.drag = None;
+        self.menu_side = None;
         if !s.enabled {
             self.area = None;
             return close(app, slot);
@@ -164,6 +168,7 @@ impl Runtime {
         };
         let a = monitor(&win, s)?;
         place(&win, &a, s, true)?;
+        let _ = win.set_focusable(false);
         self.area = Some(a);
         win.set_always_on_top(s.always_on_top).map_err(window_error)?;
         win.set_ignore_cursor_events(s.click_through).map_err(window_error)?;
@@ -186,7 +191,7 @@ impl Fleet {
         let active = self
             .friends
             .values()
-            .filter(|rt| rt.settings.enabled)
+            .filter(|rt| rt.settings.enabled && !rt.settings.character_id.is_empty())
             .map(|rt| rt.settings.character_id.clone())
             .collect();
         state.notify.inbox.lock().unwrap_or_else(|e| e.into_inner()).select_many(active);
@@ -256,9 +261,11 @@ impl Fleet {
     }
 
     async fn add(&mut self, state: &AppState, character_id: String) -> Result<()> {
-        assets::validate_character(state, &character_id).await?;
-        if self.friends.values().any(|rt| rt.settings.character_id == character_id) {
-            return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
+        if !character_id.is_empty() {
+            assets::validate_character(state, &character_id).await?;
+            if self.friends.values().any(|rt| rt.settings.character_id == character_id) {
+                return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
+            }
         }
         let slot = (0..SHIMEJI_WINDOWS.len() as u8)
             .find(|slot| !self.friends.contains_key(slot))
@@ -324,12 +331,8 @@ pub async fn edit(app: &AppHandle, state: &AppState, edit: Edit) -> Result<Vec<F
         Edit::Save(slot, next) => {
             let mut next = *next;
             let old = &fleet.get(slot)?.settings;
-            // An edit cannot change the identity or overwrite a more recent drag.
-            if next.character_id != old.character_id {
-                // Only a migrated unassigned disabled profile may acquire a character.
-                if !old.character_id.is_empty() || next.character_id.is_empty() {
-                    return Err(fail("SHIMEJI_CHARACTER"));
-                }
+            // Optional association; changing it never changes the slot or artwork.
+            if next.character_id != old.character_id && !next.character_id.is_empty() {
                 if fleet.friends.values().any(|rt| rt.settings.character_id == next.character_id) {
                     return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
                 }
@@ -359,7 +362,7 @@ pub async fn envelope(app: &AppHandle, state: &AppState, slot: u8, character: &s
     let service = app.state::<Service>();
     let fleet = service.0.lock().await;
     let Ok(rt) = fleet.get(slot) else { return Ok(vec![]) };
-    if !rt.settings.enabled || rt.settings.character_id != character {
+    if !rt.settings.enabled || character.is_empty() || rt.settings.character_id != character {
         return Ok(vec![]);
     }
     Ok(inbox::targets(state, character).await)
@@ -382,6 +385,8 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     let a = monitor(&win, &rt.settings)?;
     if rt.drag.is_none() && rt.area.as_ref() != Some(&a) {
         place(&win, &a, &rt.settings, true)?;
+        rt.menu_side = None;
+        let _ = win.set_focusable(false);
         rt.area = Some(a);
     }
     if rt.last_probe.as_ref().is_none_or(|(last, _)| last.elapsed().as_secs() >= 10) {
@@ -394,10 +399,11 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     }
     let s = &rt.settings;
     Ok(View {
+        menu_side: rt.menu_side,
         sprites: s.sprites.clone(),
         scale: s.scale,
         reduced_motion: s.reduced_motion,
-        has_envelope: !inbox::targets(state, &s.character_id).await.is_empty(),
+        has_envelope: !s.character_id.is_empty() && !inbox::targets(state, &s.character_id).await.is_empty(),
         hidden: rt.hidden,
         language: state.settings.get().language,
         revision: rt.revision,
@@ -413,8 +419,40 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
         return Ok(false);
     }
     match action {
+        Action::OpenMenu => {
+            if rt.drag.is_some() {
+                return Ok(false);
+            }
+            if rt.menu_side.is_none() {
+                let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
+                let menu = a.menu_bounds(&rt.settings.placement, rt.settings.scale);
+                let result = win
+                    .set_size(PhysicalSize::new(menu.width, menu.height))
+                    .and_then(|_| win.set_position(PhysicalPosition::new(menu.x, menu.y)));
+                if result.is_err() {
+                    let _ = place(&win, &a, &rt.settings, true);
+                    return Err(fail("SHIMEJI_WINDOW"));
+                }
+                rt.menu_side = Some(menu.side);
+                // Only an explicit right-click opens a focusable menu. Escape/blur then
+                // work; the normal transparent companion remains non-focusable.
+                if win.set_focusable(true).is_ok() {
+                    let _ = win.set_focus();
+                }
+            }
+            return Ok(true);
+        }
+        Action::CloseMenu => {
+            if rt.menu_side.is_some() {
+                let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
+                place(&win, &a, &rt.settings, true)?;
+                rt.menu_side = None;
+                let _ = win.set_focusable(false);
+            }
+            return Ok(true);
+        }
         Action::Step { delta } => {
-            if rt.settings.reduced_motion || rt.drag.is_some() {
+            if rt.settings.reduced_motion || rt.drag.is_some() || rt.menu_side.is_some() {
                 return Ok(false);
             }
             let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
@@ -424,6 +462,9 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
             return Ok(turn);
         }
         Action::DragStart => {
+            if rt.menu_side.is_some() {
+                return Ok(false);
+            }
             let cursor = win.cursor_position().map_err(window_error)?;
             let pos = win.outer_position().map_err(window_error)?;
             let size = win.outer_size().map_err(window_error)?;
@@ -433,6 +474,9 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
             ));
         }
         Action::DragMove | Action::Drop => {
+            if rt.menu_side.is_some() {
+                return Ok(false);
+            }
             if let Some((dx, dy)) = rt.drag {
                 let cursor = win.cursor_position().map_err(window_error)?;
                 let Some(m) = win.monitor_from_point(cursor.x, cursor.y).map_err(window_error)? else {
@@ -452,6 +496,9 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
             }
         }
         Action::ClickEnvelope => {
+            if rt.settings.character_id.is_empty() {
+                return Ok(false);
+            }
             let rooms = inbox::targets(state, &rt.settings.character_id).await;
             if !rooms.is_empty() {
                 let main = app.get_webview_window("main").ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
@@ -469,6 +516,7 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
         Action::HideTemporarily => {
             close(app, slot)?;
             rt.hidden = true;
+            rt.menu_side = None;
         }
         _ => {
             let mut next = rt.settings.clone();
@@ -552,6 +600,28 @@ mod tests {
         assert!(decode_file(&file(2, vec![a.clone(), Friend { slot: 2, ..a.clone() }])).is_err());
         assert!(decode_file(&file(2, vec![Friend { slot: 4, ..a }])).is_err());
         assert!(label(4).is_err());
+    }
+
+    #[test]
+    fn standalone_friends_are_saved_and_restored_independently_with_existing_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let friends = vec![
+            Friend {
+                slot: 0,
+                settings: config("", 1.0, &"a".repeat(64)),
+            },
+            Friend {
+                slot: 1,
+                settings: config("", 1.25, &"b".repeat(64)),
+            },
+            Friend {
+                slot: 2,
+                settings: config("legacy", 1.5, &"c".repeat(64)),
+            },
+        ];
+        save(dir.path(), friends.clone()).unwrap();
+        let restored = decode_file(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert_eq!(serde_json::to_value(restored).unwrap(), serde_json::to_value(friends).unwrap());
     }
 
     #[test]

@@ -26,18 +26,15 @@
 	let friends = $state.raw<Friend[]>([]);
 	let settings = $state<Settings>();
 	let selected = $state<number | null>(null);
-	let adding = $state(false);
-	let candidate = $state("");
 	let busy = $state(false);
 	let loaded = $state(false);
 	let images = $state<Record<string, Info>>({});
 	let drag: { pose: Pose; index: number } | null = null;
 	const people = $derived(app.people.filter(p => p.kind === "character" && !p.deletedAtMs));
-	const available = $derived(people.filter(p => !friends.some(f => f.settings.characterId === p.id)));
-	const nameOf = (friend: Friend) => people.find(p => p.id === friend.settings.characterId)?.name ?? t("shimeji.missingCharacter");
+	const available = $derived(people.filter(p => !friends.some(f => f.slot !== selected && f.settings.characterId === p.id)));
+	const nameOf = (friend: Friend) => people.find(p => p.id === friend.settings.characterId)?.name ?? t("shimeji.friendName", { number: String(friend.slot + 1) });
 	const hasArt = (s: Settings) => !!s.sprites.still || poses.some(p => s.sprites[p].frames.length);
 	const character = $derived(people.find(p => p.id === settings?.characterId));
-	const unassigned = $derived(friends.some(f => f.slot === selected && !f.settings.characterId));
 	const art = $derived(character && assetsOf(character));
 	const choices = $derived([
 		{ label: t("shimeji.reuse"), value: "" },
@@ -132,13 +129,11 @@
 	}
 	function add() {
 		return run(async () => {
-			if (!candidate || !available.some(p => p.id === candidate) || !await discardDraft()) return;
-			const id = candidate;
-			const next = await commands.shimejiFriendAddV1(id);
+			if (!await discardDraft()) return;
+			const existing = new Set(friends.map(f => f.slot));
+			const next = await commands.shimejiFriendAddV1("");
+			const friend = next.find(f => !existing.has(f.slot));
 			keep(next);
-			candidate = "";
-			adding = false;
-			const friend = next.find(f => f.settings.characterId === id);
 			if (friend) await openEditor(friend);
 		});
 	}
@@ -204,25 +199,15 @@
 
 <Group title={t("shimeji.title")}>
 	<Row label={t("shimeji.title")} help={t("shimeji.limit", { count: String(friends.length) })}>
-		<Button look="primary" disabled={!loaded || busy || friends.length >= 4 || !available.length} onclick={() => { adding = !adding; candidate = ""; }}><Icon name="plus" small />{t("shimeji.add")}</Button>
+		<Button look="primary" disabled={!loaded || busy || friends.length >= 4} onclick={add}><Icon name="plus" small />{t("shimeji.add")}</Button>
 	</Row>
-	{#if adding}
-		<Row label={t("shimeji.character")} field>
-			<Select disabled={busy} label={t("shimeji.character")} value={candidate} options={[{ label: t("shimeji.choose"), value: "" }, ...available.map(p => ({ value: p.id, label: p.name }))]} onchange={id => candidate = id} />
-		</Row>
-		<div class="controls">
-			<Button onclick={() => { adding = false; candidate = ""; }}>{t("common.cancel")}</Button>
-			<Button look="primary" disabled={busy || !candidate} onclick={add}>{t("shimeji.addConfirm")}</Button>
-		</div>
-	{/if}
 	{#if loaded && !friends.length}<p>{t("shimeji.empty")}</p>{/if}
-	{#if loaded && !available.length && friends.length < 4}<p>{t("shimeji.noCharacters")}</p>{/if}
 	{#each friends as friend (friend.slot)}
 		{@const name = nameOf(friend)}
 		<Row label={name} help={t(friend.settings.enabled ? "shimeji.on" : "shimeji.off")}>
 			<div class="controls">
 				<Button disabled={busy} aria-label={t("shimeji.editOf", { name })} onclick={() => edit(friend)}>{t("shimeji.edit")}</Button>
-				<Button disabled={busy || (!friend.settings.enabled && (!hasArt(friend.settings) || !friend.settings.characterId))} aria-label={t(friend.settings.enabled ? "shimeji.stopOf" : "shimeji.startOf", { name })} onclick={() => toggle(friend)}>{t(friend.settings.enabled ? "shimeji.stop" : "shimeji.start")}</Button>
+				<Button disabled={busy || (!friend.settings.enabled && !hasArt(friend.settings))} aria-label={t(friend.settings.enabled ? "shimeji.stopOf" : "shimeji.startOf", { name })} onclick={() => toggle(friend)}>{t(friend.settings.enabled ? "shimeji.stop" : "shimeji.start")}</Button>
 				<Menu icon="dots" label={t("shimeji.menuOf", { name })} items={[
 					{ label: t("shimeji.recover"), icon: "refresh", disabled: busy, run: () => recover(friend, false) },
 					{ label: t("shimeji.primary"), icon: "forward", disabled: busy, run: () => recover(friend, true) },
@@ -233,13 +218,8 @@
 	{/each}
 </Group>
 {#if selected !== null && settings}
-	<Group title={character?.name ?? t("shimeji.missingCharacter")}>
+	<Group title={character?.name ?? t("shimeji.friendName", { number: String(selected + 1) })}>
 		{@const s = settings}
-		{#if unassigned}
-			<Row label={t("shimeji.character")} field>
-				<Select disabled={busy} label={t("shimeji.character")} value={s.characterId} options={[{ label: t("shimeji.choose"), value: "" }, ...available.map(p => ({ value: p.id, label: p.name }))]} onchange={id => s.characterId = id} />
-			</Row>
-		{/if}
 		<p>{t("shimeji.format")} {t("shimeji.fallback")}</p>
 		{#each slots as slot}
 			{@const name = t(`shimeji.${slot}`)}
@@ -286,12 +266,14 @@
 		<Row label={t("shimeji.top")}><Switch label={t("shimeji.top")} checked={s.alwaysOnTop} onchange={v => s.alwaysOnTop = v} /></Row>
 		<Row label={t("shimeji.reduce")}><Switch label={t("shimeji.reduce")} checked={s.reducedMotion} onchange={v => s.reducedMotion = v} /></Row>
 		<Row label={t("shimeji.through")}><Switch label={t("shimeji.through")} checked={s.clickThrough} onchange={v => s.clickThrough = v} /></Row>
-		<Row label={t("shimeji.budget", { used: (used / 1048576).toFixed(2) })} help={!used ? t("error.SHIMEJI_NO_VALID_ASSET") : undefined}>
-			<div class="controls">
-				<Button disabled={busy || over || (s.enabled && (!character || !used))} onclick={() => save(s.enabled)}>{t("shimeji.save")}</Button>
-				{#if !s.enabled}<Button look="primary" disabled={busy || !character || !used || over} onclick={() => save(true)}>{t("shimeji.start")}</Button>{/if}
-			</div>
+		<Row label={t("shimeji.character")} field>
+			<Select disabled={busy} label={t("shimeji.character")} value={s.characterId} options={[{ label: t("shimeji.noCharacter"), value: "" }, ...(s.characterId && !character ? [{ value: s.characterId, label: t("shimeji.missingCharacter") }] : []), ...available.map(p => ({ value: p.id, label: p.name }))]} onchange={id => s.characterId = id} />
 		</Row>
+		{#if !used && !busy}<p>{t("error.SHIMEJI_NO_VALID_ASSET")}</p>{/if}
+		<div class="controls">
+			<Button disabled={busy || over || (s.enabled && !used)} onclick={() => save(s.enabled)}>{t("shimeji.save")}</Button>
+			{#if !s.enabled}<Button look="primary" disabled={busy || !used || over} onclick={() => save(true)}>{t("shimeji.start")}</Button>{/if}
+		</div>
 	</Group>
 {/if}
 
