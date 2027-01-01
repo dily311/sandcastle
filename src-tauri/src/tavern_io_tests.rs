@@ -698,7 +698,7 @@ async fn checked_archive_previews_all_collisions_and_only_adds_or_skips_chats() 
     })
     .await
     .unwrap();
-    assert_eq!(got.created_person_ids, [old_person.clone()]);
+    assert_eq!(got.created_person_ids, std::slice::from_ref(&old_person));
     assert_eq!(got.created_story_ids.len(), 1);
     assert_ne!(got.created_story_ids[0], old_story);
     let people = read(&store, |tx| s::list_people(tx, false)).await;
@@ -786,6 +786,6 @@ async fn checked_charx_skip_and_overwrite_preserve_identity() {
     let got = blocking(&store, move |st| import_archive_checked(st, &path, &preview.fingerprint, overwrite, &quiet))
         .await
         .unwrap();
-    assert_eq!(got.created_person_ids, [id.clone()]);
+    assert_eq!(got.created_person_ids, std::slice::from_ref(&id));
     assert!(read(&store, move |tx| s::person(tx, &id)).await.card_json.contains("new"));
 }

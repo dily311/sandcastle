@@ -723,13 +723,9 @@ fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiv
                     rows.push(scan_row(key, "chat", entry.stem().into()));
                 }
             }
-            UserFile::Settings => {
-                if settings.replace(entry).is_some() {
-                    return Err(PARSE);
-                }
-            }
-            UserFile::Personas => {
-                if personas_file.replace(entry).is_some() {
+            UserFile::Settings | UserFile::Personas => {
+                let slot = if kind == UserFile::Settings { &mut settings } else { &mut personas_file };
+                if slot.replace(entry).is_some() {
                     return Err(PARSE);
                 }
             }
