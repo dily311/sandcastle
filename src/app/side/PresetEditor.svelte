@@ -96,6 +96,9 @@
 <PresetPrompts bind:overrides />
 
 <style>
+	h2 > :global(button) {
+		font: var(--text-body);
+	}
 	ol {
 		display: flex;
 		flex-direction: column;
@@ -166,7 +169,7 @@
 	}
 	.body span {
 		color: var(--color-text-soft);
-		font: var(--text-caption);
+		font: var(--text-body);
 	}
 	.two {
 		display: grid;

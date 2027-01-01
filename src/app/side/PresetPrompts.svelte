@@ -50,7 +50,7 @@
 	h3 {
 		margin-top: var(--space-8);
 		color: var(--color-text-soft);
-		font: var(--text-caption-medium);
+		font: var(--text-caption);
 	}
 	.list {
 		display: flex;
@@ -100,7 +100,7 @@
 		border-radius: var(--radius-small);
 		background: var(--color-scope-global);
 		color: var(--color-on-scope-global);
-		font: var(--text-caption);
+		font: var(--text-badge);
 	}
 	textarea {
 		display: block;
