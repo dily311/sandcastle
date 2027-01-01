@@ -18,6 +18,8 @@
 	import Row from "./Row.svelte";
 	import ThemePreview from "./ThemePreview.svelte";
 	import ThemeSnippets from "./ThemeSnippets.svelte";
+	import Dialog from "$/ui/Dialog.svelte";
+	let managingSnippets = $state(false);
 
 	let { item }: { item: Item } = $props();
 	const app = useApp();
@@ -75,7 +77,8 @@
 	<Row label={t("notices.place")}><Select label={t("notices.place")} value={theme.appearance?.noticePlace ?? inherit} options={[inherited(), ...noticePlaces.map(value => ({ value, label: t(`notices.place.${value}`) }))]} onchange={value => changeAppearance({ noticePlace: value === inherit ? undefined : value })} /></Row>
 	<Slider label={t("look.size")} bind:value={() => theme.appearance?.textSize ?? null, value => changeAppearance({ textSize: value ?? undefined })} min={80} max={150} step={5} rest={100} unset={t("theme.inherit")} />
 </Group>
-<ThemeSnippets items={theme.snippets ?? []} enabled={theme.snippetsEnabled === true} onapply={(snippets, snippetsEnabled) => { theme.snippets = snippets; theme.snippetsEnabled = snippetsEnabled; }} />
+<Group><Row label={t("theme.snippets")} help={t("theme.snippetCount", { count: String(theme.snippets?.length ?? 0) })}><Button onclick={() => (managingSnippets = true)}>{t("side.manage")}</Button></Row></Group>
+{#if managingSnippets}<Dialog title={t("theme.snippets")} wide onclose={() => (managingSnippets = false)}><ThemeSnippets items={theme.snippets ?? []} enabled={theme.snippetsEnabled === true} onapply={(snippets, snippetsEnabled) => { theme.snippets = snippets; theme.snippetsEnabled = snippetsEnabled; }} /></Dialog>{/if}
 {#each Object.entries(colorGroups) as [group, colors] (group)}
 		<Group title={t(`theme.group.${group}` as TextKey)}>
 			<div class="colors" role="group" aria-label={t(`theme.group.${group}` as TextKey)}>

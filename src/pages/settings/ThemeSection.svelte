@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { ColorModeV1 } from "$/lib/bindings";
-	import { allowThemeSnippets, dressed, shownMode, themes, themeSnippetsAllowed, wornId } from "$/app/appearance.svelte";
+	import { dressed, shownMode, themes, wornId } from "$/app/appearance.svelte";
 	import { GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { PICTURED } from "$/lib/design/themes";
@@ -21,6 +21,9 @@
 	import Row from "./Row.svelte";
 	import Section from "./Section.svelte";
 	import ThemePage from "./ThemePage.svelte";
+	import SnippetManager from "./SnippetManager.svelte";
+	import { themeOf } from "$/app/themes";
+	let managingSnippets = $state(false);
 	import ThemesPage from "./ThemesPage.svelte";
 
 	let { item }: { item?: string } = $props();
@@ -60,7 +63,8 @@
 					</div>
 				</Row>
 				<DisguiseRows />
-				<Row label={t("theme.snippetsAllowed")}><Switch label={t("theme.snippetsAllowed")} checked={themeSnippetsAllowed()} onchange={allowThemeSnippets} /></Row>
+				<Row label={t("theme.snippetsAllowed")} help={t("theme.snippetCount", { count: String(app.library.all("theme").reduce((n, item) => n + (themeOf(item).snippets?.length ?? 0), 0)) })}><Button onclick={() => (managingSnippets = true)}>{t("side.manage")}</Button></Row>
+				{#if managingSnippets}<SnippetManager onclose={() => (managingSnippets = false)} />{/if}
 				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 				<Row label={t("external.show")} help={t("external.showHelp")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>

@@ -2620,15 +2620,43 @@ describe("앱 뼈대", () => {
 			expect(document.documentElement.dataset.messages).toBe("plain");
 			expect(document.documentElement.style.getPropertyValue("--text-story")).not.toContain("1.3");
 		});
+		it.each([false, true])("manages named CSS snippets independently from the theme settings summary (narrow=%s)", async narrow => {
+			setNarrow(narrow);
+			const transport = createMockTransport();
+			const snippets = [
+				{ id: "a", name: "Red name", region: "message-name", enabled: true, source: "color: #123456" },
+				{ id: "b", name: "Blue prose", region: "message-text", enabled: true, source: "color: #654321" },
+			];
+			await transport.commands.libraryUpsertV1({ id: "t-css", kind: "theme", name: "CSS test", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {}, snippets, snippetsEnabled: false }) });
+			await transport.commands.appSettingsSetV1({ theme: "t-css" });
+			history.replaceState(null, "", "#/settings/theme");
+			render(App, { transport });
+			const row = (await screen.findByText("사용자 CSS 스니펫")).closest<HTMLElement>(".row")!;
+			expect(within(row).queryByRole("switch")).toBeNull();
+			expect(within(row).getByText("2개")).toBeInTheDocument();
+			await fireEvent.click(within(row).getByRole("button", { name: "관리" }));
+			const manager = within(await screen.findByRole("dialog", { name: "CSS 스니펫" }));
+			const red = manager.getByRole("switch", { name: "Red name" });
+			const blue = manager.getByRole("switch", { name: "Blue prose" });
+			expect(red).not.toBeChecked();
+			expect(blue).not.toBeChecked();
+			await fireEvent.click(red);
+			await fireEvent.click(manager.getByRole("button", { name: "스니펫 적용" }));
+			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toContain("color:#123456"));
+			expect(document.getElementById("own-themes")!.textContent).not.toContain("color:#654321");
+			const saved = JSON.parse((await transport.commands.libraryListV1("theme", false)).find(i => i.id === "t-css")!.dataJson);
+			expect(saved.snippets.map((s: { enabled: boolean }) => s.enabled)).toEqual([true, false]);
+		});
+
 		it("제한된 CSS 스니펫은 적용하기 전에는 화면에 들어가지 않으며 복구 스위치로 끌 수 있다", async () => {
 			const transport = createMockTransport();
 			await transport.commands.libraryUpsertV1({ id: "t-css", kind: "theme", name: "CSS test", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {} }) });
 			await transport.commands.appSettingsSetV1({ theme: "t-css" });
 			history.replaceState(null, "", "#/settings/theme/t-css");
 			render(App, { transport });
+			await fireEvent.click(await screen.findByRole("button", { name: "관리" }));
 			await fireEvent.click(await screen.findByRole("button", { name: "새 스니펫" }));
-			await fireEvent.click(screen.getByRole("switch", { name: "이 테마의 스니펫 사용" }));
-			await fireEvent.click(screen.getByRole("switch", { name: "스니펫 사용" }));
+			await fireEvent.click(screen.getByRole("switch", { name: "새 스니펫" }));
 			const source = screen.getByRole("textbox", { name: "CSS 선언" });
 			const apply = screen.getByRole("button", { name: "스니펫 적용" });
 			await fireEvent.input(source, { target: { value: "color: #123456; background-image: url(https://example.com)" } });
