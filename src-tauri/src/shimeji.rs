@@ -1,11 +1,12 @@
 pub(crate) mod assets;
 pub(crate) mod inbox;
+mod overlay;
 mod placement;
 
 use crate::{
     ipc::{
-        self, ShimejiFriendV1 as Friend, ShimejiMenuSideV1 as MenuSide, ShimejiSettingsV1 as Settings, ShimejiWidgetActionV1 as Action,
-        ShimejiWidgetViewV1 as View, SHIMEJI_WINDOWS,
+        self, ShimejiFriendV1 as Friend, ShimejiMenuSideV1 as MenuSide, ShimejiSettingsV1 as Settings, ShimejiWidgetActionResultV1 as ActionResult,
+        ShimejiWidgetActionV1 as Action, ShimejiWidgetLayoutV1 as Layout, ShimejiWidgetViewV1 as View, SHIMEJI_WINDOWS,
     },
     AppState,
 };
@@ -118,14 +119,30 @@ fn monitor(win: &WebviewWindow, s: &Settings) -> Result<Area> {
     placement::resolve(&areas, &s.placement).cloned().ok_or_else(|| fail("SHIMEJI_WINDOW"))
 }
 
-fn place(win: &WebviewWindow, a: &Area, s: &Settings, resize: bool) -> Result<()> {
-    let (x, y) = a.position(&s.placement, s.scale);
-    win.set_position(PhysicalPosition::new(x, y)).map_err(window_error)?;
-    if resize {
-        let side = a.size(s.scale);
-        win.set_size(PhysicalSize::new(side, side)).map_err(window_error)?;
+/// The host always covers its monitor's work area. The OS region must be
+/// installed before input is enabled, and a failed resize/region hides it.
+fn place(win: &WebviewWindow, a: &Area, s: &Settings, menu: bool, resize: bool) -> Result<Layout> {
+    let layout = a.layout(&s.placement, s.scale, menu);
+    let result = (|| {
+        if resize {
+            win.set_ignore_cursor_events(true).map_err(window_error)?;
+            win.set_position(PhysicalPosition::new(a.left, a.top)).map_err(window_error)?;
+            win.set_size(PhysicalSize::new(a.width, a.height)).map_err(window_error)?;
+        }
+        if !overlay::install(win, layout) {
+            return Err(fail("SHIMEJI_WINDOW"));
+        }
+        if resize {
+            win.set_ignore_cursor_events(s.click_through).map_err(window_error)?;
+        }
+        Ok(layout)
+    })();
+    if result.is_err() {
+        // Never leave a work-area sized, unbounded input surface visible.
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.hide();
     }
-    Ok(())
+    result
 }
 
 fn open(app: &AppHandle, slot: u8) -> Result<WebviewWindow> {
@@ -155,6 +172,22 @@ fn close(app: &AppHandle, slot: u8) -> Result<()> {
 }
 
 impl Runtime {
+    fn layout(&self) -> Option<Layout> {
+        if !self.settings.enabled || self.hidden {
+            return None;
+        }
+        self.area
+            .as_ref()
+            .map(|a| a.layout(&self.settings.placement, self.settings.scale, self.menu_side.is_some()))
+    }
+    fn reply(&self, handled: bool, turned: bool) -> ActionResult {
+        ActionResult {
+            handled,
+            turned,
+            layout: self.layout(),
+        }
+    }
+
     fn configure(&mut self, app: &AppHandle, slot: u8, s: &Settings) -> Result<()> {
         self.drag = None;
         self.menu_side = None;
@@ -167,7 +200,7 @@ impl Runtime {
             None => open(app, slot)?,
         };
         let a = monitor(&win, s)?;
-        place(&win, &a, s, true)?;
+        place(&win, &a, s, false, true)?;
         let _ = win.set_focusable(false);
         self.area = Some(a);
         win.set_always_on_top(s.always_on_top).map_err(window_error)?;
@@ -384,7 +417,10 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
     let a = monitor(&win, &rt.settings)?;
     if rt.drag.is_none() && rt.area.as_ref() != Some(&a) {
-        place(&win, &a, &rt.settings, true)?;
+        if let Err(error) = place(&win, &a, &rt.settings, false, true) {
+            rt.hidden = true;
+            return Err(error);
+        }
         rt.menu_side = None;
         let _ = win.set_focusable(false);
         rt.area = Some(a);
@@ -399,6 +435,7 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     }
     let s = &rt.settings;
     Ok(View {
+        layout: rt.layout().ok_or_else(|| fail("SHIMEJI_WINDOW"))?,
         menu_side: rt.menu_side,
         sprites: s.sprites.clone(),
         scale: s.scale,
@@ -410,84 +447,98 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     })
 }
 
-pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action) -> Result<bool> {
+pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action) -> Result<ActionResult> {
     let service = app.state::<Service>();
     let mut fleet = service.0.lock().await;
     let rt = fleet.get_mut(slot)?;
     let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
     if !rt.settings.enabled || rt.hidden || (rt.settings.click_through && !matches!(action, Action::Step { .. })) {
-        return Ok(false);
+        return Ok(rt.reply(false, false));
     }
     match action {
         Action::OpenMenu => {
             if rt.drag.is_some() {
-                return Ok(false);
+                return Ok(rt.reply(false, false));
             }
             if rt.menu_side.is_none() {
                 let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-                let menu = a.menu_bounds(&rt.settings.placement, rt.settings.scale);
-                let result = win
-                    .set_size(PhysicalSize::new(menu.width, menu.height))
-                    .and_then(|_| win.set_position(PhysicalPosition::new(menu.x, menu.y)));
-                if result.is_err() {
-                    let _ = place(&win, &a, &rt.settings, true);
-                    return Err(fail("SHIMEJI_WINDOW"));
-                }
-                rt.menu_side = Some(menu.side);
-                // Only an explicit right-click opens a focusable menu. Escape/blur then
-                // work; the normal transparent companion remains non-focusable.
+                let layout = match place(&win, &a, &rt.settings, true, false) {
+                    Ok(layout) => layout,
+                    Err(error) => {
+                        rt.hidden = true;
+                        return Err(error);
+                    }
+                };
+                rt.menu_side = layout.menu_side;
+                // Only explicit interaction temporarily focuses our own menu for Escape/blur.
                 if win.set_focusable(true).is_ok() {
                     let _ = win.set_focus();
                 }
             }
-            return Ok(true);
         }
         Action::CloseMenu => {
             if rt.menu_side.is_some() {
                 let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-                place(&win, &a, &rt.settings, true)?;
+                if let Err(error) = place(&win, &a, &rt.settings, false, false) {
+                    rt.hidden = true;
+                    return Err(error);
+                }
                 rt.menu_side = None;
                 let _ = win.set_focusable(false);
             }
-            return Ok(true);
         }
         Action::Step { delta } => {
             if rt.settings.reduced_motion || rt.drag.is_some() || rt.menu_side.is_some() {
-                return Ok(false);
+                return Ok(rt.reply(false, false));
             }
             let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
             let scale = rt.settings.scale;
+            let before = a.layout(&rt.settings.placement, scale, false);
             let turn = a.step(&mut rt.settings.placement, scale, delta);
-            place(&win, &a, &rt.settings, false)?;
-            return Ok(turn);
+            // Sub-pixel steps do not need to rebuild the native region.
+            if before != a.layout(&rt.settings.placement, scale, false) {
+                if let Err(error) = place(&win, &a, &rt.settings, false, false) {
+                    rt.hidden = true;
+                    return Err(error);
+                }
+            }
+            return Ok(rt.reply(true, turn));
         }
         Action::DragStart => {
             if rt.menu_side.is_some() {
-                return Ok(false);
+                return Ok(rt.reply(false, false));
             }
+            // Relative to the sprite, not the work-area-sized window.
             let cursor = win.cursor_position().map_err(window_error)?;
-            let pos = win.outer_position().map_err(window_error)?;
-            let size = win.outer_size().map_err(window_error)?;
+            let a = rt.area.as_ref().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
+            let scale = rt.settings.scale;
+            let (x, y) = a.position(&rt.settings.placement, scale);
+            let size = f64::from(a.size(scale).max(1));
             rt.drag = Some((
-                (cursor.x - pos.x as f64) / size.width.max(1) as f64,
-                (cursor.y - pos.y as f64) / size.height.max(1) as f64,
+                ((cursor.x - f64::from(x)) / size).clamp(0., 1.),
+                ((cursor.y - f64::from(y)) / size).clamp(0., 1.),
             ));
         }
         Action::DragMove | Action::Drop => {
             if rt.menu_side.is_some() {
-                return Ok(false);
+                return Ok(rt.reply(false, false));
             }
             if let Some((dx, dy)) = rt.drag {
+                // Cursor coordinates are read only during our explicit pointer-captured drag.
                 let cursor = win.cursor_position().map_err(window_error)?;
                 let Some(m) = win.monitor_from_point(cursor.x, cursor.y).map_err(window_error)? else {
                     rt.drag = None;
-                    return Ok(false);
+                    return Ok(rt.reply(false, false));
                 };
                 let a = area(m);
                 let scale = rt.settings.scale;
                 let side = a.size(scale) as f64;
                 rt.settings.placement = a.relative((cursor.x - dx * side).round() as i32, (cursor.y - dy * side).round() as i32, scale);
-                place(&win, &a, &rt.settings, rt.area.as_ref() != Some(&a))?;
+                let resize = rt.area.as_ref() != Some(&a);
+                if let Err(error) = place(&win, &a, &rt.settings, false, resize) {
+                    rt.hidden = true;
+                    return Err(error);
+                }
                 rt.area = Some(a);
                 if matches!(action, Action::Drop) {
                     rt.drag = None;
@@ -497,15 +548,13 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
         }
         Action::ClickEnvelope => {
             if rt.settings.character_id.is_empty() {
-                return Ok(false);
+                return Ok(rt.reply(false, false));
             }
             let rooms = inbox::targets(state, &rt.settings.character_id).await;
             if !rooms.is_empty() {
                 let main = app.get_webview_window("main").ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
                 main.unminimize().map_err(window_error)?;
                 main.set_focus().map_err(window_error)?;
-                // Main resolves this signal against the live unread set, without
-                // passing any room identifiers to the companion.
                 let open = ipc::NotifyOpenPayloadV1 {
                     story_id: None,
                     channel: Some(format!("shimeji:open:{slot}:{}", rt.settings.character_id)),
@@ -530,9 +579,8 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
             let _ = app.emit_to("main", "shimeji:changed", slot);
         }
     }
-    Ok(false)
+    Ok(fleet.get(slot)?.reply(true, false))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiMenuSideV1 as Side } from "$/lib/bindings";
+	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiWidgetLayoutV1 as Layout, type ShimejiWidgetRectV1 as Rect } from "$/lib/bindings";
 	import { setLanguage, t } from "$/i18n/index.svelte";
 	import { advance, durationFor, scales, type Pose } from "./shimejiMachine";
 	import { Playback } from "./playback";
 
 	let canvas: HTMLCanvasElement;
-	let menu = $state<Side | null>(null), envelope = $state(false);
+	let layout = $state<Layout | null>(null), envelope = $state(false);
+	let menu = $derived(layout?.menuSide ?? null);
+	let scale = $state(1);
+	let layoutRequest = 0;
 	let menuChanging = false;
 	let dragging = $state(false);
 	let pose: Pose = "walk";
@@ -18,7 +21,23 @@
 	let moving = false;
 	let timer: number, refreshTimer: number;
 	const motion = matchMedia("(prefers-reduced-motion: reduce)");
-	const send = (action: Action) => commands.shimejiWidgetActionV1(action).catch(() => false);
+	async function send(action: Action) {
+		const asked = ++layoutRequest;
+		try {
+			const result = await commands.shimejiWidgetActionV1(action);
+			if (asked === layoutRequest && !disposed) layout = result.layout;
+			if (result.handled && action.kind === "setScale" && action.scale !== null) scale = action.scale;
+			return result;
+		} catch { return null; }
+	}
+	/** The native host and regions use physical monitor-local coordinates; percentages
+	 * keep the webview aligned with that exact layout even at mixed desktop DPI. */
+	function rectStyle(rect: Rect | null | undefined) {
+		if (!rect || !layout || !layout.width || !layout.height) return "display:none";
+		const percent = (value: number, total: number) => (100 * value / total) + "%";
+		return "left:" + percent(rect.left, layout.width) + ";top:" + percent(rect.top, layout.height)
+			+ ";width:" + percent(rect.width, layout.width) + ";height:" + percent(rect.height, layout.height);
+	}
 
 	function change(next: Pose) {
 		if (next === "walk" && pose !== "walk") facing = Math.random() < 0.5 ? -1 : 1;
@@ -36,7 +55,7 @@
 		const delta = Math.max(0, Math.min(now - previous, 100)) * 0.045;
 		previous = now;
 		if (reduced) return;
-		if (pose === "walk" && delta && await send({ kind: "step", delta: facing * delta })) facing *= -1;
+		if (pose === "walk" && delta && (await send({ kind: "step", delta: facing * delta }))?.turned) facing *= -1;
 		if (epoch === cycle && !disposed && !dragging && !menu && !menuChanging) timer = window.setTimeout(() => tick(epoch), active || pose === "walk" ? 42 : 500);
 	}
 
@@ -47,15 +66,18 @@
 	}
 
 	async function refresh() {
+		const asked = layoutRequest;
 		try {
 			const view = await commands.shimejiWidgetStateV1();
 			if (disposed) return;
 			setLanguage(view.language);
 			envelope = view.hasEnvelope;
-			if (!menuChanging && menu !== view.menuSide) {
-				menu = view.menuSide;
-				if (menu) clearTimeout(timer);
-				else resume();
+			scale = view.scale ?? 1;
+			if (!menuChanging && asked === layoutRequest) {
+				const was = menu;
+				layout = view.layout;
+				if (!was && menu) clearTimeout(timer);
+				else if (was && !menu) resume();
 			}
 			const freeze = view.reducedMotion || motion.matches;
 			if (revision !== view.revision || reduced !== freeze) {
@@ -110,9 +132,11 @@
 		if (!menu || menuChanging) return;
 		menuChanging = true;
 		try {
-			if (await commands.shimejiWidgetActionV1({ kind: "closeMenu" })) menu = null;
-		} catch { /* Keep the close control available for retry. */ }
-		finally { menuChanging = false; if (!menu && !disposed) resume(); }
+			await send({ kind: "closeMenu" });
+		} finally {
+			menuChanging = false;
+			if (!menu && !disposed) resume();
+		}
 	}
 	async function toggleMenu(e: MouseEvent) {
 		e.preventDefault();
@@ -121,14 +145,8 @@
 		menuChanging = true;
 		clearTimeout(timer);
 		try {
-			if (await commands.shimejiWidgetActionV1({ kind: "openMenu" })) {
-				const view = await commands.shimejiWidgetStateV1();
-				menu = view.menuSide;
-			}
-		} catch {
-			// Never leave an expanded window if its refreshed state could not be read.
-			await send({ kind: "closeMenu" });
-			menu = null;
+			const result = await send({ kind: "openMenu" });
+			if (!result) await send({ kind: "closeMenu" });
 		} finally {
 			menuChanging = false;
 			if (!menu && !disposed) resume();
@@ -146,8 +164,8 @@
 </script>
 
 <svelte:window onkeydown={keydown} onblur={() => { if (menu) void closeMenu(); }} />
-<div class="shell" class:left={menu === "left"}>
-	<div class="companion">
+<div class="shell">
+	<div class="companion" style={rectStyle(layout?.sprite)}>
 		<button class="sprite" aria-label={t("shimeji.title")} oncontextmenu={toggleMenu} onpointerdown={grab}
 			onpointermove={move} onpointerup={drop} onlostpointercapture={drop} onpointercancel={drop}>
 			<canvas bind:this={canvas} width="480" height="480"></canvas>
@@ -159,12 +177,13 @@
 		{/if}
 	</div>
 	{#if menu}
-		<div class="menu" class:overlay={menu === "overlay"} role="group" aria-label={t("shimeji.widgetMenu")} data-side={menu} oncontextmenu={toggleMenu}>
+		<div class="menu" style={rectStyle(layout?.menu)} role="group" aria-label={t("shimeji.widgetMenu")} data-side={menu} oncontextmenu={toggleMenu}>
 			<header><button class="close" aria-label={t("shimeji.closeMenu")} onclick={closeMenu}>{t("common.close")} ×</button></header>
 			<div class="options">
+				<div class="group-label">{t("shimeji.size")}</div>
 				<section aria-label={t("shimeji.size")}>
-					{#each scales as scale}
-						<button onclick={() => select({ kind: "setScale", scale })}>{scale}×</button>
+					{#each scales as size}
+						<button aria-pressed={scale === size} onclick={() => select({ kind: "setScale", scale: size })}>{size}×</button>
 					{/each}
 				</section>
 				<button onclick={() => select({ kind: "hideTemporarily" })}>{t("shimeji.hide")}</button>
@@ -176,26 +195,25 @@
 </div>
 
 <style>
-	:global(body) { margin: 0; overflow: hidden; user-select: none; }
-	.shell { display: flex; width: 100vw; height: 100vh; position: relative; }
-	.shell.left { flex-direction: row-reverse; }
-	.companion { position: relative; flex: none; width: min(100vw, 100vh); height: 100vh; }
+	:global(body) { margin: 0; overflow: hidden; user-select: none; background: transparent; }
+	/* CSS pointer-events is supplemental. The native OS region is what lets the
+	   empty work area really pass input through to other applications. */
+	.shell { width: 100vw; height: 100vh; position: relative; pointer-events: none; }
+	.companion { position: absolute; pointer-events: auto; }
 	button { background: none; color: var(--color-text); border: none; cursor: pointer; font: var(--text-caption); padding: 0; }
 	.sprite, canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 	.sprite:active { cursor: grabbing; }
 	.letter, .menu { border-radius: var(--radius-control); background: var(--color-popover); border: var(--stroke-thin) solid var(--color-line); }
 	.letter { position: absolute; top: var(--space-4); right: var(--space-4); width: var(--size-avatar-item); padding: var(--space-4); color: var(--color-accent-text); }
 	svg { display: block; }
-	.menu { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; }
-	.menu.overlay { position: absolute; inset: var(--space-2); }
+	.menu { position: absolute; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; pointer-events: auto; }
 	header { flex: none; display: flex; justify-content: flex-end; padding: var(--space-2); border-bottom: var(--stroke-thin) solid var(--color-line); }
 	.close { min-height: var(--height-control-small); padding-inline: var(--space-8); }
-	.options { flex: 1; min-height: 0; display: grid; align-content: start; overflow: auto; padding: var(--space-2); }
-	.options button { min-height: var(--height-control-small); padding-inline: var(--space-4); }
-	section { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--space-32), 1fr)); }
-	section button { padding-inline: var(--space-2); }
-	@media (max-height: 130px) {
-		.close, .options button { min-height: var(--space-20); }
-	}
+	.options { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-2); overflow: auto; padding: var(--space-4); }
+	.group-label { color: var(--color-text-soft); font: var(--text-caption); padding-inline: var(--space-4); }
+	.options button { min-height: var(--height-control-small); padding-inline: var(--space-8); text-align: left; border-radius: var(--radius-small); font: var(--text-body); }
+	section { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--space-32), 1fr)); gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--stroke-thin) solid var(--color-line); }
+	section button { padding-inline: var(--space-2); text-align: center; font: var(--text-caption); }
+	section button[aria-pressed="true"] { background: var(--color-accent-soft); }
 	.menu button:hover, .menu button:focus-visible { background: var(--color-hover); }
 </style>

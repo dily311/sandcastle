@@ -1,4 +1,4 @@
-use crate::ipc::{ShimejiMenuSideV1 as MenuSide, ShimejiPlacementV1 as Placement};
+use crate::ipc::{ShimejiMenuSideV1 as MenuSide, ShimejiPlacementV1 as Placement, ShimejiWidgetLayoutV1 as Layout, ShimejiWidgetRectV1 as Rect};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Area {
@@ -10,47 +10,86 @@ pub(super) struct Area {
     pub dpi: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct MenuBounds {
-    pub side: MenuSide,
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-}
-
 impl Area {
-    /// Add only a horizontal panel, keeping the sprite's physical origin and size.
-    /// A genuinely tiny work area falls back to an explicitly dismissible overlay.
-    pub fn menu_bounds(&self, p: &Placement, scale: f64) -> MenuBounds {
+    /// Constant host work area; only the sprite and optional menu are drawn and hit.
+    pub fn layout(&self, p: &Placement, scale: f64, menu_open: bool) -> Layout {
         let size = self.size(scale);
         let (x, y) = self.position(p, scale);
-        let left = (i64::from(x) - i64::from(self.left)).max(0) as u32;
-        let right = self.width.saturating_sub(left).saturating_sub(size);
-        let desired = (176.0 * self.dpi).round() as u32;
-        let minimum = (110.0 * self.dpi).round() as u32;
-        let (side, room) = if right >= left { (MenuSide::Right, right) } else { (MenuSide::Left, left) };
-        let extra = room.min(desired);
-        if extra == 0 || extra < minimum {
-            return MenuBounds {
-                side: MenuSide::Overlay,
-                x,
-                y,
-                width: size,
-                height: size,
-            };
-        }
-        MenuBounds {
-            side,
-            x: if side == MenuSide::Left { x.saturating_sub(extra as i32) } else { x },
-            y,
-            width: size + extra,
+        let sprite = Rect {
+            left: (i64::from(x) - i64::from(self.left)).max(0) as u32,
+            top: (i64::from(y) - i64::from(self.top)).max(0) as u32,
+            width: size,
             height: size,
+        };
+        let mut result = Layout {
+            width: self.width,
+            height: self.height,
+            sprite,
+            menu: None,
+            menu_side: None,
+        };
+        if !menu_open || size == 0 {
+            return result;
         }
+        let gap = (4.0 * self.dpi).round().max(1.) as u32;
+        let wanted_w = (176.0 * self.dpi).round().max(1.) as u32;
+        let wanted_h = (184.0 * self.dpi).round().max(1.) as u32;
+        let minimum = (110.0 * self.dpi).round().max(1.) as u32;
+        let left = sprite.left;
+        let right = self.width.saturating_sub(sprite.left + size);
+        let top = sprite.top;
+        let bottom = self.height.saturating_sub(sprite.top + size);
+        let (side, room) = if right >= left { (MenuSide::Right, right) } else { (MenuSide::Left, left) };
+        let (side, rect) = if room.saturating_sub(gap) >= minimum {
+            let w = room.saturating_sub(gap).min(wanted_w);
+            let h = wanted_h.min(self.height);
+            let left = if side == MenuSide::Left {
+                sprite.left.saturating_sub(gap + w)
+            } else {
+                sprite.left + size + gap
+            };
+            let top = sprite.top.min(self.height - h);
+            (
+                side,
+                Rect {
+                    left,
+                    top,
+                    width: w,
+                    height: h,
+                },
+            )
+        } else {
+            let (vertical, room) = if bottom >= top { (MenuSide::Bottom, bottom) } else { (MenuSide::Top, top) };
+            if room.saturating_sub(gap) >= minimum {
+                let h = room.saturating_sub(gap).min(wanted_h);
+                let w = wanted_w.min(self.width);
+                let top = if vertical == MenuSide::Top {
+                    sprite.top.saturating_sub(gap + h)
+                } else {
+                    sprite.top + size + gap
+                };
+                let left = sprite.left.min(self.width - w);
+                (
+                    vertical,
+                    Rect {
+                        left,
+                        top,
+                        width: w,
+                        height: h,
+                    },
+                )
+            } else {
+                // Even an exceptionally tiny monitor remains mostly click-through.
+                (MenuSide::Overlay, sprite)
+            }
+        };
+        result.menu = Some(rect);
+        result.menu_side = Some(side);
+        result
     }
 
     pub fn size(&self, scale: f64) -> u32 {
-        ((160.0 * scale * self.dpi).round() as u32).min(self.width).min(self.height)
+        ((160.0 * scale * self.dpi).round() as u32).min(self.width / 2).min(self.height / 2)
     }
     pub fn position(&self, p: &Placement, scale: f64) -> (i32, i32) {
         let size = self.size(scale);
@@ -82,7 +121,7 @@ pub(super) fn resolve<'a>(areas: &'a [Area], p: &Placement) -> Option<&'a Area> 
 mod tests {
     use super::*;
     #[test]
-    fn menu_keeps_the_sprite_at_each_edge_and_clips_nothing_to_another_monitor() {
+    fn overlay_menu_keeps_sprite_position_and_leaves_empty_space_at_monitor_edges() {
         let a = Area {
             key: "secondary".into(),
             left: -1920,
@@ -92,39 +131,33 @@ mod tests {
             dpi: 1.5,
         };
         for scale in [0.75, 1.0, 1.25, 1.5] {
-            let size = a.size(scale);
             for (rel_x, side) in [(0.0, MenuSide::Right), (1.0, MenuSide::Left)] {
                 let p = Placement {
                     rel_x,
                     rel_y: 1.0,
                     monitor_key: a.key.clone(),
                 };
-                let (x, y) = a.position(&p, scale);
-                let menu = a.menu_bounds(&p, scale);
-                assert_eq!(menu.side, side);
-                assert_eq!(menu.y, y);
-                assert_eq!(menu.height, size);
-                assert_eq!(
-                    if side == MenuSide::Left {
-                        menu.x + (menu.width - size) as i32
-                    } else {
-                        menu.x
-                    },
-                    x
-                );
-                assert!(menu.x >= a.left && menu.x + menu.width as i32 <= a.left + a.width as i32);
+                let closed = a.layout(&p, scale, false);
+                let opened = a.layout(&p, scale, true);
+                assert_eq!((opened.width, opened.height), (a.width, a.height));
+                assert_eq!(closed.sprite, opened.sprite);
+                assert_eq!(closed.menu, None);
+                assert_eq!(opened.menu_side, Some(side));
+                let m = opened.menu.unwrap();
+                assert!(m.left + m.width <= a.width && m.top + m.height <= a.height);
+                assert!(m.left + m.width < opened.sprite.left || opened.sprite.left + opened.sprite.width < m.left);
             }
         }
         let tiny = Area {
             width: 150,
             height: 150,
-            dpi: 1.0,
+            dpi: 1.,
             ..a
         };
-        let p = Placement::default();
-        let menu = tiny.menu_bounds(&p, 0.75);
-        assert_eq!(menu.side, MenuSide::Overlay);
-        assert_eq!(menu.width, tiny.size(0.75));
+        let layout = tiny.layout(&Placement::default(), 0.75, true);
+        assert_eq!(layout.menu_side, Some(MenuSide::Overlay));
+        assert_eq!(layout.menu, Some(layout.sprite));
+        assert!(layout.sprite.width <= tiny.width / 2 && layout.sprite.height <= tiny.height / 2);
     }
 
     #[test]

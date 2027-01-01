@@ -187,7 +187,7 @@ pub async fn shimeji_widget_action_v1(
     state: State<'_, AppState>,
     window: WebviewWindow,
     action: ShimejiWidgetActionV1,
-) -> Result<bool, IpcErrorV1> {
+) -> Result<ShimejiWidgetActionResultV1, IpcErrorV1> {
     #[cfg(windows)]
     {
         shimeji::action(&app, &state, widget_slot(&window)?, action).await

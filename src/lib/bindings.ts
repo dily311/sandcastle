@@ -125,7 +125,7 @@ export const commands = {
 	shimejiFriendAssetV1: (slot: number, assetId: ShimejiAssetRefV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_friend_asset_v1", { slot, assetId }, options),
 	shimejiWidgetStateV1: (options?: InvokeOptions) => __TAURI_INVOKE<ShimejiWidgetViewV1_Serialize>("shimeji_widget_state_v1", undefined, options),
 	shimejiWidgetAssetV1: (assetId: ShimejiAssetRefV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiAssetInfoV1>("shimeji_widget_asset_v1", { assetId }, options),
-	shimejiWidgetActionV1: (action: ShimejiWidgetActionV1, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("shimeji_widget_action_v1", { action }, options),
+	shimejiWidgetActionV1: (action: ShimejiWidgetActionV1, options?: InvokeOptions) => __TAURI_INVOKE<ShimejiWidgetActionResultV1_Serialize>("shimeji_widget_action_v1", { action }, options),
 	notifyGetSettingsV1: (options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_get_settings_v1", undefined, options),
 	notifySetSettingsV1: (input: NotifySettingsV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<NotifySettingsV1_Serialize>("notify_set_settings_v1", { input }, options),
 	notifySetFocusV1: (input: NotifyFocusInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("notify_set_focus_v1", { input }, options),
@@ -4616,7 +4616,7 @@ export type ShimejiImportAssetInputV1 = {
 	dataB64: string,
 };
 
-export type ShimejiMenuSideV1 = "left" | "right" | "overlay";
+export type ShimejiMenuSideV1 = "left" | "right" | "top" | "bottom" | "overlay";
 
 export type ShimejiPlacementV1 = {
 	monitorKey: string,
@@ -4685,11 +4685,55 @@ export type ShimejiSpritesV1_Serialize = {
 	sleep: ShimejiSlotV1_Serialize,
 };
 
+export type ShimejiWidgetActionResultV1 = ShimejiWidgetActionResultV1_Serialize | ShimejiWidgetActionResultV1_Deserialize;
+
+export type ShimejiWidgetActionResultV1_Deserialize = {
+	handled: boolean,
+	turned: boolean,
+	layout?: ShimejiWidgetLayoutV1_Deserialize | null,
+};
+
+export type ShimejiWidgetActionResultV1_Serialize = {
+	handled: boolean,
+	turned: boolean,
+	layout: ShimejiWidgetLayoutV1_Serialize | null,
+};
+
 export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
+
+export type ShimejiWidgetLayoutV1 = ShimejiWidgetLayoutV1_Serialize | ShimejiWidgetLayoutV1_Deserialize;
+
+export type ShimejiWidgetLayoutV1_Deserialize = {
+	width: number,
+	height: number,
+	sprite: ShimejiWidgetRectV1,
+	menu?: ShimejiWidgetRectV1 | null,
+	menuSide?: ShimejiMenuSideV1 | null,
+};
+
+export type ShimejiWidgetLayoutV1_Serialize = {
+	width: number,
+	height: number,
+	sprite: ShimejiWidgetRectV1,
+	menu: ShimejiWidgetRectV1 | null,
+	menuSide: ShimejiMenuSideV1 | null,
+};
+
+/**
+ *  Physical monitor-local rectangle. The widget uses percentages of its own host,
+ *  so mixed-DPI monitors do not need a second CSS-coordinate conversion.
+ */
+export type ShimejiWidgetRectV1 = {
+	left: number,
+	top: number,
+	width: number,
+	height: number,
+};
 
 export type ShimejiWidgetViewV1 = ShimejiWidgetViewV1_Serialize | ShimejiWidgetViewV1_Deserialize;
 
 export type ShimejiWidgetViewV1_Deserialize = {
+	layout: ShimejiWidgetLayoutV1_Deserialize,
 	menuSide?: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Deserialize,
 	scale: number | null,
@@ -4701,6 +4745,7 @@ export type ShimejiWidgetViewV1_Deserialize = {
 };
 
 export type ShimejiWidgetViewV1_Serialize = {
+	layout: ShimejiWidgetLayoutV1_Serialize,
 	menuSide: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Serialize,
 	scale: number | null,

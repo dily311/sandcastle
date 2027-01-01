@@ -125,6 +125,7 @@ pub struct ShimejiAssetInfoV1 {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiWidgetViewV1 {
+    pub layout: ShimejiWidgetLayoutV1,
     pub menu_side: Option<ShimejiMenuSideV1>,
     pub sprites: ShimejiSpritesV1,
     pub scale: f64,
@@ -140,7 +141,35 @@ pub struct ShimejiWidgetViewV1 {
 pub enum ShimejiMenuSideV1 {
     Left,
     Right,
+    Top,
+    Bottom,
     Overlay,
+}
+/// Physical monitor-local rectangle. The widget uses percentages of its own host,
+/// so mixed-DPI monitors do not need a second CSS-coordinate conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiWidgetRectV1 {
+    pub left: u32,
+    pub top: u32,
+    pub width: u32,
+    pub height: u32,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiWidgetLayoutV1 {
+    pub width: u32,
+    pub height: u32,
+    pub sprite: ShimejiWidgetRectV1,
+    pub menu: Option<ShimejiWidgetRectV1>,
+    pub menu_side: Option<ShimejiMenuSideV1>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiWidgetActionResultV1 {
+    pub handled: bool,
+    pub turned: bool,
+    pub layout: Option<ShimejiWidgetLayoutV1>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
