@@ -17,7 +17,7 @@
 {/snippet}
 
 {#if shown}
-	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes fit end button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
+	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes pinned={app.layout.player.pinned} fit end button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
 {/if}
 
 <style>

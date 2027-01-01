@@ -2,7 +2,6 @@
 	import { untrack } from "svelte";
 	import { t, type TextKey } from "$/i18n/index.svelte";
 	import SongActions from "./SongActions.svelte";
-	import { openMusicTab } from "$/pages/library/musicTab.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -43,7 +42,6 @@
 	/** The song that was pressed with the right button. */
 	let pressed = $state.raw<typeof track>(undefined);
 	function onContext(e: MouseEvent, song: typeof track) {
-		if (!song) return;
 		e.preventDefault();
 		pressed = song;
 		menu?.openAt(e.clientX, e.clientY);
@@ -51,6 +49,7 @@
 
 	const ALL = "all";
 	const NOW = "now";
+	const RECENT = "recent";
 	untrack(() => music.tracks.length || void music.refresh());
 	const all = $derived(music.tracks.filter(one => one.available));
 	const allIds = $derived(all.map(one => one.id));
@@ -64,13 +63,17 @@
 		if (!music.queue.length) return ALL;
 		const now = music.queue.map(item => item.key).toSorted().join();
 		const same = (ids: string[]) => ids.map(id => `track:${id}`).toSorted().join() === now;
-		return lists.find(list => same(list.trackIds))?.id ?? (same(allIds) ? ALL : NOW);
+		return lists.find(list => same(list.trackIds))?.id ?? (same(allIds) ? ALL : music.recent.length && music.recent.map(item => item.key).toSorted().join() === now ? RECENT : NOW);
 	});
-	const choices = $derived([...(chosen === NOW ? [{ value: NOW, label: t("music.queueNow") }] : []), ...(allIds.length ? [{ value: ALL, label: t("music.queueAll") }] : []), ...lists.map(({ id, name }) => ({ value: id, label: name }))]);
+	const choices = $derived([...(chosen === NOW ? [{ value: NOW, label: t("music.queueNow") }] : []), ...(allIds.length ? [{ value: ALL, label: t("music.queueAll") }] : []), ...(music.recent.length ? [{ value: RECENT, label: t("music.recent") }] : []), ...lists.map(({ id, name }) => ({ value: id, label: name }))]);
 	function choose(id: string) {
 		if (id === ALL) {
 			const items = all.map(itemOf);
 			void music.playItem(music.arranged(items)[0], items);
+		}
+		else if (id === RECENT) {
+			const items = music.recent;
+			if (items.length) void music.playItem(items[0], items);
 		}
 		else if (id !== NOW) void music.playPlaylist(id);
 	}
@@ -127,9 +130,8 @@
 		});
 	}
 	function manage() {
-		openMusicTab();
 		close();
-		app.router.go({ page: "library" });
+		app.router.go({ page: "settings", tab: "music" });
 	}
 </script>
 
@@ -225,7 +227,7 @@
 		</div>
 	{/if}
 	<SongActions bind:this={actions} />
-	<Menu bind:this={menu} unseen label={t("music.trackMenu", { title: pressed?.title ?? "" })} items={pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []} />
+	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }]} />
 </div>
 
 <style>

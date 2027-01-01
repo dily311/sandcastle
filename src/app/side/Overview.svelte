@@ -20,6 +20,7 @@
 	import { isDaily, views } from "../people";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
+	import Bgm from "./Bgm.svelte";
 	import Chips from "./Chips.svelte";
 	import ExportStory from "./ExportStory.svelte";
 	import ModelSelect from "./ModelSelect.svelte";
@@ -250,6 +251,7 @@
 				</div>
 			{/if}
 		</div>
+		<Bgm {story} />
 	</Dialog>
 {/if}
 {#if gaming}<LazyPart of={gameSettings} props={{ story, onclose: () => void (gaming = false) }} dialog />{/if}

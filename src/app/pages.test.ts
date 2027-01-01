@@ -75,7 +75,7 @@ describe("라이브러리의 글", () => {
 	it("월드인포는 메뉴에 따로 있고 라이브러리에는 없다", async () => {
 		const { main } = await open("#/library");
 		await main.findByRole("tab", { name: "이미지" });
-		expect(main.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["이미지", "문서", "유저 스크립트", "음악"]);
+		expect(main.getAllByRole("tab").map(tab => tab.textContent?.trim())).toEqual(["이미지", "문서", "유저 스크립트"]);
 		await fireEvent.click(within(screen.getByRole("navigation", { name: "화면" })).getByRole("link", { name: "월드인포" }));
 		expect(await main.findByRole("list", { name: "월드인포" })).toBeInTheDocument();
 	});

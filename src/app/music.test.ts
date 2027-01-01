@@ -273,6 +273,36 @@ describe("재생목록 끝", () => {
 });
 
 describe("StoryBgmDirector", () => {
+	it("직접 고른 재생목록은 같은 이야기의 장면 전환으로 중단되지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a, b, c] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "bgm.mp3");
+		const list = (await music.upsertPlaylist(null, "list", [a.id, b.id]))!;
+		const active = vi.spyOn(commands, "storyActiveBgmV1").mockResolvedValue(bgm({ trackId: c.id }));
+		await music.syncStory("s");
+		await music.playPlaylist(list.id);
+		active.mockResolvedValue(bgm({ trackId: c.id, lastSceneUid: "u2" }));
+		await music.syncStory("s");
+		expect(music.current?.title).toBe("a");
+		expect(music.queue.map(item => item.title)).toEqual(["a", "b"]);
+		FakeAudio.made.at(-1)!.onended?.();
+		await vi.waitFor(() => expect(music.current?.title).toBe("b"));
+		music.destroy();
+	});
+
+	it("재생에 성공한 수동 곡만 최근 순서로 남고, 같은 곡은 중복되지 않는다", async () => {
+		const { music, commands } = setup();
+		const [a, b, failed] = await addTracks({ commands, music }, "a.mp3", "b.mp3", "failed.mp3");
+		await music.playTrack(a.id);
+		await music.playTrack(b.id);
+		await music.playTrack(a.id);
+		vi.spyOn(commands, "musicStreamTokenV1").mockRejectedValueOnce(new Error("failed"));
+		await music.playTrack(failed.id);
+		expect(music.recent.map(item => item.title)).toEqual(["a", "b"]);
+		music.onTurnOver();
+		expect(music.recent).toEqual([]);
+		music.destroy();
+	});
+
 	it.each(["leaveStory", "onTurnOver", "pause"] as const)("토큰을 기다리다가 %s 하면 늦은 토큰은 폐기한다", async cancel => {
 		const { music, commands } = setup();
 		const [track] = await addTracks({ commands, music }, "rain.mp3");

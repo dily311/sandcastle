@@ -7,7 +7,6 @@
 	import { createSorting, moved } from "$/ui/sorting.svelte";
 	import MusicStatus from "./MusicStatus.svelte";
 	import Appearance from "./side/Appearance.svelte";
-	import Bgm from "./side/Bgm.svelte";
 	import Cast from "./side/Cast.svelte";
 	import Chapters from "./side/Chapters.svelte";
 	import Context from "./side/Context.svelte";
@@ -33,7 +32,6 @@
 		{ id: "phone", icon: "phone", view: Phone },
 		{ id: "appearance", icon: "theme", view: Appearance },
 		{ id: "scripts", icon: "code", view: StoryScripts },
-		{ id: "bgm", icon: "music", view: Bgm },
 	] as const;
 	type Tab = (typeof all)[number]["id"];
 	const tab = $derived<Tab>(all.find(one => one.id === app.panel)?.id ?? "overview");

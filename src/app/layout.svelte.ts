@@ -23,7 +23,7 @@ interface Saved {
 	/** Where the person put the small video of YouTube. Null leaves it at its corner. */
 	dock: Spot | null;
 	/** Whether the list of the music player is open, and how it is arranged. */
-	player: { listed: boolean; order: Order };
+	player: { listed: boolean; order: Order; pinned?: boolean };
 }
 export interface Spot {
 	x: number;
@@ -47,7 +47,7 @@ export function createLayout() {
 	let tabs = $state.raw<string[]>(Array.isArray(saved.tabs) ? saved.tabs : []);
 	const put = saved.dock;
 	let dock = $state.raw<Spot | null>(put && Number.isFinite(put.x) && Number.isFinite(put.y) ? { x: put.x, y: put.y } : null);
-	const player = $state({ listed: saved.player?.listed === true, order: ORDERS.find(one => one === saved.player?.order) ?? "none" });
+	const player = $state({ listed: saved.player?.listed === true, order: ORDERS.find(one => one === saved.player?.order) ?? "none", ...(saved.player?.pinned === true ? { pinned: true } : {}) });
 	const query = window.matchMedia("(max-width: 900px)");
 	let narrow = $state(query.matches);
 	const onchange = () => (narrow = query.matches);

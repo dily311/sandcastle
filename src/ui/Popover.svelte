@@ -12,6 +12,8 @@
 		role: "menu" | "dialog";
 		/** The content changes while open, so the side with more room is taken from the start. */
 		changes?: boolean;
+		/** Keep this popup open when a pointer presses outside. Escape and its trigger still close it. */
+		pinned?: boolean;
 		onkeydown?: (e: KeyboardEvent, panel: HTMLElement) => void;
 		/** Opens over the button when there is room, so that what is below stays readable. */
 		above?: boolean;
@@ -24,7 +26,7 @@
 		onopen?: () => void;
 		children: Snippet<[close: () => void]>;
 	}
-	let { label, icon, role, changes = false, above: over = false, button: face, fit: own = false, end = false, onopen, onkeydown, children }: Props = $props();
+	let { label, icon, role, changes = false, pinned = false, above: over = false, button: face, fit: own = false, end = false, onopen, onkeydown, children }: Props = $props();
 	const GAP = 4;
 	const EDGE = 8;
 	/** Narrower lists cut off most names. */
@@ -102,7 +104,7 @@
 	let panel = $state<HTMLElement | null>(null);
 </script>
 
-<svelte:window onpointerdown={e => open && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
+<svelte:window onpointerdown={e => open && !pinned && !inside(e, panel) && hide()} onscrollcapture={e => open && movesButton(e) && hide()} />
 
 {#if face}
 	<button type="button" class="wide sc-pick" aria-label={label} title={label} aria-haspopup={role} aria-expanded={open} bind:this={button} onclick={toggle}>{@render face()}{#if icon}<Icon name={icon} small />{/if}</button>

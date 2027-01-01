@@ -1,5 +1,7 @@
 <script lang="ts">
 	import { tick } from "svelte";
+	import { DEFAULT_MUSIC } from "$/app/music";
+	import Select from "$/ui/Select.svelte";
 	import { MEMORY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -16,6 +18,8 @@
 	/** `item` names the part that was asked for. */
 	let { item }: { item?: string } = $props();
 	const app = useApp();
+	const music = $derived(app.settings?.music ?? DEFAULT_MUSIC);
+	const setMusic = (patch: Partial<typeof music>) => app.change({ music: { ...music, ...patch } });
 	const parts = $state<Record<string, HTMLElement>>({});
 	$effect(() => {
 		// The page goes to its top first.
@@ -41,6 +45,21 @@
 			<Row label={t("settings.game")} help={t("settings.gameHelp")}><Switch label={t("settings.game")} checked={app.settings.gameEnabled} onchange={gameEnabled => app.change({ gameEnabled })} /></Row>
 			{#if app.settings.gameEnabled}<PromptGroup label={t("prompts.of.game")} names={["gameScene", "stageDirection"]} />{/if}
 		</Group>
+	<Group title={t("settings.music.story")}>
+		<Row label={t("settings.music.autoplay")} help={t("settings.music.autoplayHelp")}><Switch label={t("settings.music.autoplay")} checked={music.autoplayInStory} onchange={autoplayInStory => setMusic({ autoplayInStory })} /></Row>
+		<Row field label={t("settings.music.leave")}>
+			<Select
+				label={t("settings.music.leave")}
+				value={music.onLeaveStory}
+				options={[
+					{ value: "pause", label: t("settings.music.leave.pause") },
+					{ value: "keep", label: t("settings.music.leave.keep") },
+				]}
+				onchange={onLeaveStory => setMusic({ onLeaveStory })}
+			/>
+		</Row>
+		<PromptGroup label={t("prompts.of.bgm")} names={["bgm"]} />
+	</Group>
 		<Group title={t("settings.media")}><MediaRows kind="translation" /></Group>
 		<Group><MediaRows kind="speech" /></Group>
 		<Group><MediaRows kind="image" /></Group>

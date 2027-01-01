@@ -29,11 +29,15 @@
 
 	let query = $state("");
 	let source = $state<"all" | "local" | "youtube">("all");
+	let folder = $state("");
+	const folderOf = ({ source }: Track) => source.kind === "local_folder_file" || source.kind === "android_saf_folder_file" ? source.folderId : "-";
+	const selectedFolder = $derived(folder === "-" || music.folders.some(one => one.id === folder) ? folder : "");
 	const isYoutube = (track: Track) => track.source.kind === "youtube";
 	const shown = $derived.by(() => {
 		const words = query.trim().toLocaleLowerCase();
 		return music.tracks.filter(track => {
 			if (source !== "all" && isYoutube(track) !== (source === "youtube")) return false;
+			if (selectedFolder && folderOf(track) !== selectedFolder) return false;
 			return !words || [track.title, track.artist, track.album ?? "", ...track.tags].some(x => x.toLocaleLowerCase().includes(words));
 		});
 	});
@@ -83,7 +87,6 @@
 	const adds = $derived<MenuItem[]>([
 		{ label: t("music.upload"), icon: "music", run: () => void music.pickFiles() },
 		{ label: t("music.addYoutubeTitle"), icon: "youtube", run: () => void (linking = true) },
-		{ label: t("music.setFolder"), icon: "folder", separated: true, run: () => app.router.go({ page: "settings", tab: "music" }) },
 	]);
 
 	let openList = $state<string | null>(null);
@@ -101,6 +104,7 @@
 	<RadioGroup label={t("music.views")} value={view} options={views.map(value => ({ value, label: t(`music.view.${value}`) }))} onchange={next => ((view = next), (openList = null))} />
 
 	{#if view === "tracks"}
+		<Select label={t("music.folders")} value={selectedFolder} options={[{ value: "", label: t("music.queueAll") }, ...music.folders.map(one => ({ value: one.id, label: one.name })), { value: "-", label: t("music.noFolder") }]} onchange={id => folder = id} />
 		<ListTools search={t("music.searchTracks")} bind:query changed={source !== "all"} onreset={() => (source = "all")} settings={[{ id: "source", icon: "filter", label: t("music.source"), choices: (["all", "local", "youtube"] as const).map(value => ({ label: t(`music.source.${value}`), checked: source === value, pick: () => (source = value) })) }]}>
 			{#snippet end()}<Menu icon="plus" label={t("music.add")} items={adds} />{/snippet}
 		</ListTools>

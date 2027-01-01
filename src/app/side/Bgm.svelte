@@ -118,8 +118,8 @@
 {#snippet art(id: string)}{@const track = usable.find(x => x.id === id)}{#if track}<AlbumArt of={artOf(track)} />{/if}{/snippet}
 
 <Panel>
-	<section aria-label={t("side.bgm")}>
-		<h2>{t("side.bgm")}</h2>
+	<section aria-label={t("settings.music.story")}>
+		<h2>{t("settings.music.story")}</h2>
 		<div class="line"><span aria-hidden="true">{t("bgm.enabled")}</span><Switch label={t("bgm.enabled")} checked={config.enabled} onchange={enabled => save({ enabled })} /></div>
 		<div class="line"><span aria-hidden="true">{t("bgm.autoSwitch")}</span><Switch label={t("bgm.autoSwitch")} checked={config.autoSwitch} disabled={!config.enabled} onchange={autoSwitch => save({ autoSwitch })} /></div>
 		<p class="note">{t(app.settings?.music.autoplayInStory === false ? "bgm.autoplayOff" : "bgm.help")}</p>
@@ -155,7 +155,7 @@
 					<span aria-hidden="true">{t("bgm.playlist")}</span>
 					<div class="control">
 						<Select label={t("bgm.playlist")} value={config.defaultPlaylistId ?? ""} options={[{ value: "", label: t("bgm.noTrack") }, ...music.playlists.map(list => ({ value: list.id, label: list.name }))]} onchange={id => save({ defaultPlaylistId: id || null, defaultTrackId: null, defaultFallback: null })} />
-						<IconButton icon="play" label={t("bgm.preview")} disabled={!config.defaultPlaylistId} onclick={() => config.defaultPlaylistId && music.playPlaylist(config.defaultPlaylistId)} />
+						<IconButton icon="play" label={t("bgm.preview")} disabled={!config.defaultPlaylistId} onclick={() => config.defaultPlaylistId && music.playPlaylist(config.defaultPlaylistId, undefined, false)} />
 					</div>
 				</div>
 			{:else}<p class="note">{t("bgm.noPlaylists")}</p>{/if}

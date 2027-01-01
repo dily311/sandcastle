@@ -170,6 +170,14 @@ export function createMusic(deps: MusicDeps) {
 	let lastPlace: MusicPlace | null = null;
 	// A manual pick can precede the first valid scene response.
 	let manual: { storyId: string; scene: string | null } | null = null;
+	// A named manual playlist remains selected across scene changes.
+	let manualPlaylist = false;
+	let recentKeys = $state.raw<string[]>([]);
+	function rememberPlayed() {
+		if (origin !== "manual" || !current || !trackOf(current)) return;
+		const key = current.key;
+		if (recentKeys[0] !== key) recentKeys = [key, ...recentKeys.filter(item => item !== key)].slice(0, 30);
+	}
 	let storyTarget: string | null = null;
 	const owns = (gen: number) => !destroyed && switchGen === gen && !deps.disguised();
 	const fits = (bounds: Bounds) => bounds.width >= MIN_YOUTUBE_SIDE && bounds.height >= MIN_YOUTUBE_SIDE;
@@ -412,6 +420,7 @@ export function createMusic(deps: MusicDeps) {
 		}
 		if (att.audio.paused === true) return;
 		statusKind = "playing";
+		rememberPlayed();
 		buffering = false;
 		errorMessage = null;
 		await fade(1, gen);
@@ -551,6 +560,7 @@ export function createMusic(deps: MusicDeps) {
 		if (state.state === 1) {
 			cancelGesture();
 			statusKind = "playing";
+			rememberPlayed();
 			buffering = false;
 		} else if (state.state === 2) {
 			statusKind = "paused";
@@ -601,6 +611,8 @@ export function createMusic(deps: MusicDeps) {
 		current = null;
 		origin = null;
 		storyTarget = null;
+		manualPlaylist = false;
+		recentKeys = [];
 		queue = given = [];
 		queueIndex = -1;
 		statusKind = "idle";
@@ -798,7 +810,7 @@ export function createMusic(deps: MusicDeps) {
 	function enterStory(id: string) {
 		if (storyId === id) return;
 		storyId = id;
-		manual = null;
+		manual = manualPlaylist ? { storyId: id, scene: null } : null;
 		lastPlace = null;
 		lastScene = null;
 	}
@@ -833,7 +845,7 @@ export function createMusic(deps: MusicDeps) {
 		if (!fresh()) return;
 		lastScene = scene;
 		if (manual) {
-			if (manual.storyId === id && manual.scene === scene) return;
+			if (manual.storyId === id && (manualPlaylist || manual.scene === scene)) return;
 			manual = null;
 		}
 		activeStoryCue = result.kind === "cue" ? result.label : null;
@@ -868,10 +880,11 @@ export function createMusic(deps: MusicDeps) {
 		await transitionTo(chosen.next, "story", chosen.key);
 	}
 
-	/** Played by the person's hand. Inside a story it holds until the scene moves on. */
-	async function playManual(next: Next | null, silence = false) {
+	/** A manually selected playlist is independent of scene changes; a one-off preview lasts through its scene. */
+	async function playManual(next: Next | null, silence = false, playlist = next !== null && next.queue === queue && manualPlaylist) {
 		if (destroyed || deps.disguised() || (!next && !silence)) return;
 		manualIntentGen++;
+		manualPlaylist = playlist;
 		manual = storyId ? { storyId, scene: lastScene } : null;
 		storyTarget = null;
 		await transitionTo(next, "manual");
@@ -938,6 +951,12 @@ export function createMusic(deps: MusicDeps) {
 		},
 		get queue() {
 			return queue;
+		},
+		get recent() {
+			return recentKeys.flatMap(key => {
+				const track = tracksByKey.get(key);
+				return track?.available ? [itemOf(track)] : [];
+			});
 		},
 		get queueIndex() {
 			return queueIndex;
@@ -1049,10 +1068,10 @@ export function createMusic(deps: MusicDeps) {
 			const index = list.findIndex(x => x.key === `track:${trackId}`);
 			return playManual(index < 0 ? null : { item: list[index], queue: list, index });
 		},
-		playPlaylist(playlistId: string, trackId?: string) {
+		playPlaylist(playlistId: string, trackId?: string, keepThroughScenes = true) {
 			const list = (library.playlists.find(p => p.id === playlistId)?.trackIds ?? []).map(available).filter((x): x is PlayableItem => x !== null);
 			const index = trackId === undefined ? list.indexOf(arranged(list)[0]) : list.findIndex(item => item.key === `track:${trackId}`);
-			return playManual(list[index] ? { item: list[index], queue: list, index } : null);
+			return playManual(list[index] ? { item: list[index], queue: list, index } : null, false, keepThroughScenes);
 		},
 		arranged,
 		rearrange,
