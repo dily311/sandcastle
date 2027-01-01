@@ -156,9 +156,28 @@ fn peer_settings(mut settings: crate::app_settings::AppSettingsV1) -> Reply {
 #[test]
 fn music_policy_blocks_every_remote_command() {
     let commands: Vec<_> = link_core::policy::COMMANDS.iter().filter(|c| c.starts_with("music_")).collect();
-    assert_eq!(commands.len(), 28);
+    assert_eq!(commands.len(), 35);
+    let host_only = [
+        "music_widget_set_open_v1",
+        "music_widget_exchange_v1",
+        "music_widget_poll_v1",
+        "music_widget_action_v1",
+    ];
+    assert!(host_only.iter().all(|cmd| commands.contains(&cmd)));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|cmd| classify_command(cmd) == Some(CommandPolicy::LocalOnClient))
+            .count(),
+        31
+    );
     for cmd in commands {
-        assert_eq!(classify_command(cmd), Some(CommandPolicy::LocalOnClient));
+        let expected = if host_only.contains(cmd) {
+            CommandPolicy::HostOnly
+        } else {
+            CommandPolicy::LocalOnClient
+        };
+        assert_eq!(classify_command(cmd), Some(expected));
         for kind in [PeerKind::App, PeerKind::Browser] {
             assert!(authorize(LinkRole::Manage, kind, cmd, &serde_json::json!({})).is_err());
         }
