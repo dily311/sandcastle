@@ -859,10 +859,15 @@ export function createApp(transport: TaskTransport) {
 			}
 		},
 		async removePerson(id: string) {
+			return this.removePeople([id]);
+		},
+		async removePeople(ids: string[]) {
+			if (!ids.length) return false;
 			try {
-				await commands.storySoftDeleteV1("person", [id], fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
+				await commands.storySoftDeleteV1("person", ids, fence().expectedVisibilityEpoch, fence().expectedRestoreGeneration);
 				peopleRead++;
-				people = people.filter(p => p.id !== id && hostTieOf(p)?.id !== id);
+				const gone = new Set(ids);
+				people = people.filter(p => !gone.has(p.id) && !gone.has(hostTieOf(p)?.id ?? ""));
 				return true;
 			} catch (error) {
 				showError(t("error.delete"), error);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { SvelteSet } from "svelte/reactivity";
 	import Badge from "$/ui/Badge.svelte";
 	import { drop } from "$/app/drop";
 	import { ACCEPT } from "$/app/imports.svelte";
@@ -14,6 +15,7 @@
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import ListTools from "$/ui/ListTools.svelte";
 	import Page from "$/ui/Page.svelte";
+	import PickBar from "$/ui/PickBar.svelte";
 	import type { Setting } from "$/ui/OptionsPanel.svelte";
 	import Portrait from "$/ui/Portrait.svelte";
 	import DeletePersonDialog from "./DeletePersonDialog.svelte";
@@ -47,6 +49,16 @@
 	]);
 	const menus: Record<string, ReturnType<typeof Menu> | undefined> = $state({});
 	let deleting = $state.raw<Person | null>(null);
+	let picked = $state.raw<SvelteSet<string> | null>(null);
+	$effect(() => {
+		void kind;
+		picked = null;
+	});
+	async function removePicked() {
+		const gone = [...(picked ?? [])];
+		picked = null;
+		if (gone.length) await app.removePeople(gone);
+	}
 	const itemsOf = (p: Person): MenuItem[] => [
 		...(p.kind === "character" ? [{ label: t("people.start"), icon: "stories" as const, run: () => void app.startWith(p) }] : []),
 		{ label: t("people.edit"), icon: "edit", run: () => app.router.go({ page, id: p.id, edit: p.kind === "character" }) },
@@ -68,7 +80,7 @@
 	{#key person.id}{#if person.kind === "character"}<CharacterPage {person} {edit} />{:else}<PersonPage {person} />{/if}{/key}
 {:else}
 	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
-		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""}>
+		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
 			{#snippet end()}
 				{#if page === "characters"}
 					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: () => importCards() }]} />
@@ -78,23 +90,26 @@
 		{#if shown.length}
 			<ul class="{shape.now.layout} {page}" style:--width-tile={shape.tile}>
 				{#each shown as p (p.id)}
-					<li oncontextmenu={e => menus[p.id]?.onContext(e, true)}>
+					<li class:picked={picked?.has(p.id)} oncontextmenu={e => !picked && menus[p.id]?.onContext(e, true)}>
 						<div class="picture"><Portrait person={p} /></div>
 						<div class="title">
 							<h3>
 								<!-- Covers the card, under the buttons. -->
 								<a
 									href={href({ page, id: p.id })}
+									aria-pressed={picked ? picked.has(p.id) : undefined}
+									role={picked ? "button" : undefined}
 									onclick={e => {
 										e.preventDefault();
+										if (picked) return void (picked.has(p.id) ? picked.delete(p.id) : picked.add(p.id));
 										app.router.go({ page, id: p.id });
 									}}>{p.name}</a
 								>{#if p.id === app.persona?.id && page === "personas"} <Badge tone="accent">{t("providers.default")}</Badge>{/if}
 							</h3>
-							<span class:loved={isFavorite(p)}>
+							{#if !picked}<span class:loved={isFavorite(p)}>
 								<IconButton icon="heart" label={t(isFavorite(p) ? "people.unfavoriteOf" : "people.favoriteOf", { name: p.name })} aria-pressed={isFavorite(p)} onclick={() => app.favor(p.id, !isFavorite(p))} />
 								<Menu bind:this={menus[p.id]} icon="dots" label={t("stories.menu", { title: p.name })} items={itemsOf(p)} />
-							</span>
+							</span>{/if}
 						</div>
 						{#if shape.now.words}<p>{cardText(p, "description")}</p>{/if}
 					</li>
@@ -105,6 +120,11 @@
 		{/if}
 	</Page>
 {/if}
+
+{#snippet picking()}
+	{@const marks = picked!}
+	<PickBar count={marks.size} all={marks.size === shown.length} body={t(app.settings?.deletePermanently ? "people.deletePermanentBody" : "people.deleteBody")} onall={() => (marks.size === shown.length ? marks.clear() : shown.forEach(p => marks.add(p.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
+{/snippet}
 
 {#if deleting}<DeletePersonDialog person={deleting} onclose={() => (deleting = null)} />{/if}
 
@@ -158,6 +178,10 @@
 		inset: 0;
 		border-radius: var(--radius-card);
 		content: "";
+	}
+	.picked a::after {
+		outline: var(--stroke-thick) solid var(--color-text);
+		outline-offset: var(--stroke-thick);
 	}
 	a:focus-visible {
 		outline: 0;

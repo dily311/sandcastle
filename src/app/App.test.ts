@@ -3254,6 +3254,48 @@ describe("앱 뼈대", () => {
 			return { transport, page: within(hash.startsWith("#/settings") ? await screen.findByRole("dialog", { name: "설정" }) : screen.getByRole("main")) };
 		}
 
+		it("인물 목록에서 여러 캐릭터를 확인 후 함께 삭제한다", async () => {
+			const { transport, page } = await open("#/characters");
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1");
+			await fireEvent.click(await page.findByRole("button", { name: "여러 개 선택" }));
+			const cards = await page.findAllByRole("button", { pressed: false });
+			const yuna = cards.find(card => card.textContent?.trim() === "Yuna")!;
+			const minji = cards.find(card => card.textContent?.trim() === "Minji")!;
+			await fireEvent.click(yuna);
+			await fireEvent.click(minji);
+			expect(await page.findByText("2개 선택")).toBeInTheDocument();
+			expect(location.hash).toBe("#/characters");
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			const dialog = within(await screen.findByRole("dialog", { name: "2개를 삭제할까요?" }));
+			await fireEvent.click(dialog.getByRole("button", { name: "취소" }));
+			expect(deleted).not.toHaveBeenCalled();
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: "2개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(deleted.mock.calls[0].slice(0, 2)).toEqual(["person", ["person-yuna", "person-minji"]]);
+			await waitFor(() => expect(page.queryByRole("link", { name: "Yuna" })).toBeNull());
+			expect(await transport.commands.storyListV1(false)).not.toHaveLength(0);
+		});
+
+		it("페르소나도 목록에서 선택해 삭제하고 남은 이야기는 유지한다", async () => {
+			history.replaceState(null, "", "#/personas");
+			const transport = createMockTransport();
+			const extra = await transport.commands.storyCreatePersonV1({ kind: "persona", name: "Test persona" });
+			const before = (await transport.commands.storyListV1(false)).map(story => story.id);
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1");
+			render(App, { transport });
+			await nav();
+			const page = within(screen.getByRole("main"));
+			await fireEvent.click(await page.findByRole("button", { name: "여러 개 선택" }));
+			await fireEvent.click(await page.findByRole("button", { name: "Test persona" }));
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: "1개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(deleted.mock.calls[0].slice(0, 2)).toEqual(["person", [extra.id]]);
+			await waitFor(async () => expect((await transport.commands.storyListPeopleV1(false)).some(p => p.id === extra.id)).toBe(false));
+			expect((await transport.commands.storyListV1(false)).map(story => story.id)).toEqual(before);
+		});
+
 		const bring = async (page: ReturnType<typeof within>) => {
 			await fireEvent.click(await page.findByRole("button", { name: "캐릭터 추가" }));
 			await fireEvent.click(page.getByRole("menuitem", { name: "카드 가져오기" }));
