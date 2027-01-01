@@ -2,7 +2,7 @@
 	import { onMount } from "svelte";
 	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiMenuSideV1 as Side } from "$/lib/bindings";
 	import { setLanguage, t } from "$/i18n/index.svelte";
-	import { advance, scales, type Pose } from "./shimejiMachine";
+	import { advance, durationFor, scales, type Pose } from "./shimejiMachine";
 	import { Playback } from "./playback";
 
 	let canvas: HTMLCanvasElement;
@@ -10,6 +10,7 @@
 	let menuChanging = false;
 	let dragging = $state(false);
 	let pose: Pose = "walk";
+	let duration = durationFor(pose);
 	let since = performance.now(), previous = since, facing = -1;
 	let playing: Playback | undefined;
 	let reduced = false, disposed = false;
@@ -20,19 +21,21 @@
 	const send = (action: Action) => commands.shimejiWidgetActionV1(action).catch(() => false);
 
 	function change(next: Pose) {
+		if (next === "walk" && pose !== "walk") facing = Math.random() < 0.5 ? -1 : 1;
 		pose = next;
+		duration = durationFor(next);
 		previous = since = performance.now();
 	}
 
 	async function tick(epoch: number) {
 		if (disposed || !playing || dragging || menu || menuChanging) return;
 		const now = performance.now();
-		const next = reduced ? "sit" : advance(pose, now - since);
+		const next = reduced ? "sit" : advance(pose, now - since, duration);
 		if (next !== pose) change(next);
 		const active = playing.draw(canvas, pose, Math.max(0, now - since), facing, reduced);
-		const delta = Math.max(0, Math.min(now - previous, 100)) * 0.032;
+		const delta = Math.max(0, Math.min(now - previous, 100)) * 0.045;
 		previous = now;
-		if (reduced || (pose === "sleep" && !active)) return;
+		if (reduced) return;
 		if (pose === "walk" && delta && await send({ kind: "step", delta: facing * delta })) facing *= -1;
 		if (epoch === cycle && !disposed && !dragging && !menu && !menuChanging) timer = window.setTimeout(() => tick(epoch), active || pose === "walk" ? 42 : 500);
 	}

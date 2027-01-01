@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { advance, choose, frameAt } from "./shimejiMachine";
+import { advance, choose, durationFor, frameAt } from "./shimejiMachine";
 
 describe("offline companion", () => {
-	it("walks, rests, then sleeps until an explicit wake", () => {
-		expect(advance("walk", 11999)).toBe("walk");
-		expect(advance("walk", 12000)).toBe("sit");
-		expect(advance("sit", 30000)).toBe("sleep");
-		expect(advance("sleep", 1e6)).toBe("sleep");
+	it("walks, pauses, sometimes sleeps and wakes to keep moving", () => {
+		expect(advance("walk", 5999, 6000, () => 0)).toBe("walk");
+		expect(advance("walk", 6000, 6000, () => 0)).toBe("sit");
+		expect(advance("sit", 1500, 1500, () => 0)).toBe("sleep");
+		expect(advance("sit", 1500, 1500, () => 0.9)).toBe("walk");
+		expect(advance("sleep", 3999, 4000, () => 0)).toBe("sleep");
+		expect(advance("sleep", 4000, 4000, () => 0)).toBe("walk");
+		expect([durationFor("walk", () => 0), durationFor("walk", () => 1)]).toEqual([6000, 14000]);
+		expect([durationFor("sleep", () => 0), durationFor("sleep", () => 1)]).toEqual([4000, 10000]);
 	});
 	it("honors individual durations and a non-repeating last frame", () => {
 		expect(frameAt(199, [50, 150], true)).toBe(1);

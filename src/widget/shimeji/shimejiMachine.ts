@@ -5,10 +5,17 @@ export const poses: Pose[] = ["walk", "sit", "sleep"];
 export const scales = [0.75, 1, 1.25, 1.5];
 export const keyOf = (asset: Asset) => asset.source + ":" + asset.sha256;
 
-export function advance(pose: Pose, elapsed: number): Pose {
-	if (pose === "walk" && elapsed >= 12000) return "sit";
-	if (pose === "sit" && elapsed >= 30000) return "sleep";
-	return pose;
+/** Long walking intervals, short rests, and finite naps; all sampled once on entry. */
+export function durationFor(pose: Pose, random = Math.random): number {
+	const [min, range] = pose === "walk" ? [6000, 8000] : pose === "sit" ? [1500, 3500] : [4000, 6000];
+	return min + Math.round(range * Math.max(0, Math.min(1, random())));
+}
+
+export function advance(pose: Pose, elapsed: number, duration: number, random = Math.random): Pose {
+	if (elapsed < duration) return pose;
+	if (pose === "walk") return "sit";
+	if (pose === "sit") return random() < 0.35 ? "sleep" : "walk";
+	return "walk";
 }
 
 export function choose(s: Sprites, pose: Pose, reduced: boolean, available: (asset: Asset) => boolean) {
