@@ -3277,6 +3277,26 @@ describe("앱 뼈대", () => {
 			expect(await transport.commands.storyListV1(false)).not.toHaveLength(0);
 		});
 
+		it("검색 변경으로 숨겨진 캐릭터는 선택 및 삭제 대상에서 제외한다", async () => {
+			const { transport, page } = await open("#/characters");
+			const deleted = vi.spyOn(transport.commands, "storySoftDeleteV1");
+			await fireEvent.click(await page.findByRole("button", { name: "이름이나 태그로 검색" }));
+			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "Yuna" } });
+			await fireEvent.click(page.getByRole("button", { name: "여러 개 선택" }));
+			await fireEvent.click(await page.findByRole("button", { name: "Yuna" }));
+			expect(await page.findByText("1개 선택")).toBeInTheDocument();
+			await fireEvent.input(page.getByRole("searchbox"), { target: { value: "Minji" } });
+			expect(await page.findByText("0개 선택")).toBeInTheDocument();
+			expect(page.getByRole("button", { name: "삭제" })).toBeDisabled();
+			await fireEvent.click(await page.findByRole("button", { name: "모두 선택" }));
+			expect(await page.findByRole("button", { name: "Minji", pressed: true })).toBeInTheDocument();
+			await fireEvent.click(page.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(within(await screen.findByRole("dialog", { name: "1개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
+			await waitFor(() => expect(deleted).toHaveBeenCalledTimes(1));
+			expect(deleted.mock.calls[0].slice(0, 2)).toEqual(["person", ["person-minji"]]);
+			expect((await transport.commands.storyListPeopleV1(false)).some(p => p.id === "person-yuna")).toBe(true);
+		});
+
 		it("페르소나도 목록에서 선택해 삭제하고 남은 이야기는 유지한다", async () => {
 			history.replaceState(null, "", "#/personas");
 			const transport = createMockTransport();

@@ -54,8 +54,16 @@
 		void kind;
 		picked = null;
 	});
+	// A filtered-out person must never remain selected for deletion.
+	$effect(() => {
+		const visible = new Set(shown.map(p => p.id));
+		for (const mark of picked ?? []) {
+			if (!visible.has(mark)) picked?.delete(mark);
+		}
+	});
 	async function removePicked() {
-		const gone = [...(picked ?? [])];
+		const visible = new Set(shown.map(p => p.id));
+		const gone = [...(picked ?? [])].filter(id => visible.has(id));
 		picked = null;
 		if (gone.length) await app.removePeople(gone);
 	}
@@ -80,7 +88,7 @@
 	{#key person.id}{#if person.kind === "character"}<CharacterPage {person} {edit} />{:else}<PersonPage {person} />{/if}{/key}
 {:else}
 	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
-		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined}>
+		<ListTools search={t("people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined} keepSearchWhilePicking>
 			{#snippet end()}
 				{#if page === "characters"}
 					<Menu icon="plus" label={t("people.add")} items={[{ label: t("people.newCharacter"), icon: "plus", run: create }, { label: t(busy ? "people.importing" : "people.import"), icon: "download", disabled: busy, run: () => importCards() }]} />
@@ -123,7 +131,7 @@
 
 {#snippet picking()}
 	{@const marks = picked!}
-	<PickBar count={marks.size} all={marks.size === shown.length} body={t(app.settings?.deletePermanently ? "people.deletePermanentBody" : "people.deleteBody")} onall={() => (marks.size === shown.length ? marks.clear() : shown.forEach(p => marks.add(p.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
+	<PickBar count={marks.size} all={shown.length > 0 && shown.every(p => marks.has(p.id))} body={t(app.settings?.deletePermanently ? "people.deletePermanentBody" : "people.deleteBody")} onall={() => (shown.every(p => marks.has(p.id)) ? marks.clear() : shown.forEach(p => marks.add(p.id)))} ondelete={removePicked} onclose={() => (picked = null)} />
 {/snippet}
 
 {#if deleting}<DeletePersonDialog person={deleting} onclose={() => (deleting = null)} />{/if}

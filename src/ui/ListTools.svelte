@@ -21,8 +21,9 @@
 		end?: Snippet;
 		/** Stands in for the line while several things are picked. */
 		picking?: Snippet;
+		keepSearchWhilePicking?: boolean;
 	}
-	let { search, query = $bindable(""), shape, settings = [], changed = false, onreset, onpick, title, end, picking }: Props = $props();
+	let { search, query = $bindable(""), shape, settings = [], changed = false, onreset, onpick, title, end, picking, keepSearchWhilePicking = false }: Props = $props();
 	let wanted = $state(false);
 	/** Never closed over words that still narrow the list. */
 	const open = $derived(wanted || !!query);
@@ -59,7 +60,7 @@
 			</div>
 		{/if}
 	</div>
-	{#if open && search && !picking}<div class="find"><SearchField label={search} bind:value={query} /></div>{/if}
+	{#if open && search && (!picking || keepSearchWhilePicking)}<div class="find"><SearchField label={search} bind:value={query} /></div>{/if}
 </div>
 
 <style>
