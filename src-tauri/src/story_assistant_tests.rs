@@ -17,6 +17,8 @@ use crate::{
     AppState,
 };
 
+mod ipc;
+
 struct TestEnv {
     _dir: tempfile::TempDir,
     state: AppState,
@@ -698,6 +700,7 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
         acknowledge_unresolved_dispatch: None,
     };
 
+    let before_rows = ipc::story_rows(&env.store).await;
     let before_prompt = crate::generation::prompt::prepare_for_test(&env.store, main_spec.clone())
         .await
         .unwrap();
@@ -773,6 +776,7 @@ async fn zero_side_effects_on_story_memories_and_main_prompt_plus_no_content_in_
         .await
         .unwrap();
     assert_eq!(before_prompt, after_prompt);
+    assert_eq!(before_rows, ipc::story_rows(&env.store).await);
 
     // 2. tasks.db contains ZERO question / prose / answer substrings!
     assert!(!done.spec_json.contains("파란 등불"));
@@ -942,6 +946,7 @@ async fn preview_caps_stale_mutation_before_send_and_session_dispose_prevent_htt
         });
     }));
 
+    let before_rows = ipc::story_rows(&env.store).await;
     let sub = story_assistant::start(
         &env.store,
         &env.mgr,
@@ -984,6 +989,7 @@ async fn preview_caps_stale_mutation_before_send_and_session_dispose_prevent_htt
         .await
         .unwrap();
     assert_eq!(statuses, vec!["released"]);
+    assert_eq!(before_rows, ipc::story_rows(&env.store).await);
 }
 
 #[tokio::test]

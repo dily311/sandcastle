@@ -3064,21 +3064,18 @@ pub(crate) async fn cancel(
     let task_id = required(task_id)?;
     let ver = ipc::convert::parse_u64_decimal("expectedVersion", &expected_version)?;
 
-    // Verify session is active and owns this task.
-    let owns = {
+    // A missing entry in the bounded request cache does not establish ownership.
+    // Check the persisted scope used at submission, including for completed tasks.
+    let session = {
         let guard = store.assistant.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.closed_sessions.contains_key(&session_id)
-            || !guard.active_sessions.contains_key(&session_id)
-        {
-            return Err(error("STALE_SCOPE"));
-        }
-        guard
-            .task_to_request
-            .get(&task_id)
-            .and_then(|rid| guard.request_owners.peek(rid))
-            .is_none_or(|owner| owner == &session_id)
+        guard.active_sessions.peek(&session_id).cloned().ok_or_else(|| error("STALE_SCOPE"))?
     };
-    if !owns {
+    let task = mgr
+        .get_task(&task_id)
+        .await
+        .map_err(ipc::convert::map_error)?
+        .ok_or_else(|| error("TASK_NOT_FOUND"))?;
+    if session.is_closed() || task.task_type != TASK_TYPE || task.scope_key != format!("assistant:{}:{session_id}", session.story_id) {
         return Err(error("STALE_SCOPE"));
     }
 
