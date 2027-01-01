@@ -5,7 +5,7 @@ export function createMusicWidgetMock(): Actions {
 	return {
 		musicWidgetSetOpenV1: async next => (open = next),
 		musicWidgetExchangeV1: async () => ({ open, request: null }),
-		musicWidgetPollV1: async () => null,
+		musicWidgetPollV1: async () => ({ snapshot: null, alwaysOnTop: false }),
 		musicWidgetActionV1: async () => false,
 	};
 }

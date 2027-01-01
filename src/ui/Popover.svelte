@@ -35,8 +35,10 @@
 	let button = $state<HTMLButtonElement>();
 	/** Where it was asked for with the right button, in place of the button. */
 	let spot = $state.raw<{ x: number; y: number } | null>(null);
+	let returnFocus: HTMLElement | undefined;
 
-	export function openAt(x: number, y: number) {
+	export function openAt(x: number, y: number, focus?: HTMLElement) {
+		returnFocus = focus;
 		spot = { x, y };
 		open = true;
 		measure();
@@ -48,6 +50,7 @@
 	const measure = () => (sheet = !over && document.documentElement.dataset.size === "small");
 
 	function toggle() {
+		returnFocus = undefined;
 		spot = null;
 		open = !open;
 		if (open) {
@@ -57,7 +60,8 @@
 	}
 	function hide(refocus = false) {
 		open = false;
-		if (refocus) button?.focus({ preventScroll: true });
+		if (refocus) (button ?? returnFocus)?.focus({ preventScroll: true });
+		returnFocus = undefined;
 	}
 	/** Lives in the top layer: neither a scrolling list nor a moving drawer shifts or clips it. */
 	function place(panel: HTMLElement) {

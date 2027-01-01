@@ -1,6 +1,9 @@
 <script lang="ts">
 	import Icon from "$/ui/Icon.svelte";
 	import Popover from "$/ui/Popover.svelte";
+	import Menu from "$/ui/Menu.svelte";
+	import { t } from "$/i18n/index.svelte";
+	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
 	import { createMusicFace } from "./musicFace.svelte";
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
 	import { useApp } from "./state.svelte";
@@ -9,6 +12,7 @@
 	let { clear = false }: { /** Keeps away from the column of text in the middle of the page. */ clear?: boolean } = $props();
 	const app = useApp();
 	const face = createMusicFace(app, () => (app.router.page.page === "story" ? app.router.page.id : undefined));
+	let widgetMenu = $state<Menu>();
 	const shown = $derived(!app.notify?.disguiseMode && (face.current !== null || app.music.manualQueue.length > 0 || !!app.settings?.music.alwaysShown));
 </script>
 
@@ -17,7 +21,7 @@
 {/snippet}
 
 {#if shown}
-	<div class="status" class:waits={face.waits} class:clear data-music-control><Popover label={face.label} role="dialog" changes pinned={app.layout.player.pinned} fit end button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover></div>
+	<div class="status" role="presentation" class:waits={face.waits} class:clear data-music-control oncontextmenu={e => widgetMenu?.onContext(e)} onkeydown={e => widgetMenu?.onContextKey(e)}><Popover label={face.label} role="dialog" changes pinned={app.layout.player.pinned} fit end button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover><Menu bind:this={widgetMenu} unseen label={t("music.widget")} items={musicWidgetMenuItems(app)} /></div>
 {/if}
 
 <style>

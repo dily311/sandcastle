@@ -3,7 +3,7 @@ export interface Snapshot {
 	epoch: string; title: string; artist: string; status: "idle" | "playing" | "paused";
 	position: number; duration: number; canPlay: boolean; canPause: boolean; canSkip: boolean; canSeek: boolean;
 }
-export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "seek"; seconds: number | null };
+export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null };
 export interface Request { epoch: string; action: Action }
 interface Player {
 	origin: string | null; current: { title: string; artist: string; source: { kind: string } } | null;

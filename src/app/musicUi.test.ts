@@ -90,6 +90,33 @@ function observePlayer() {
 }
 
 describe("음악 플레이어", () => {
+	it("음악 위젯 열기와 닫기는 플레이어 컨텍스트 메뉴와 키보드로만 실행한다", async () => {
+		vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+		const transport: TaskTransport = createMockTransport();
+		transport.window = {
+			framed: async () => true, maximized: async () => false,
+			minimize: async () => {}, toggleMaximize: async () => {}, close: async () => {},
+			onResized: async () => () => {},
+		};
+		await transport.commands.appSettingsSetV1({ music: { ...(await transport.commands.appSettingsGetV1()).music, alwaysShown: true } });
+		const opened = vi.spyOn(transport.commands, "musicWidgetSetOpenV1");
+		await open("#/stories", transport);
+		await screen.findByRole("link", { name: "Bookstore Saturday" }, { timeout: 10000 });
+		const trigger = within(await status()).getByRole("button", { name: "음악 플레이어" });
+		expect(screen.queryByRole("button", { name: "음악 위젯 열기" })).toBeNull();
+		await fireEvent.contextMenu(trigger, { clientX: 100, clientY: 100 });
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "음악 위젯 열기" }));
+		await waitFor(() => expect(opened).toHaveBeenCalledWith(true));
+		await fireEvent.keyDown(trigger, { key: "ContextMenu" });
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "음악 위젯 닫기" }));
+		await waitFor(() => expect(opened).toHaveBeenLastCalledWith(false));
+		await fireEvent.click(trigger);
+		const player = await screen.findByRole("dialog", { name: "음악 플레이어" });
+		expect(within(player).queryByRole("button", { name: "음악 위젯 열기" })).toBeNull();
+		await fireEvent.contextMenu(within(player).getByText("재생 중인 곡 없음"), { clientX: 100, clientY: 100 });
+		expect(await screen.findByRole("menuitem", { name: "음악 위젯 열기" })).toBeInTheDocument();
+	});
+
 	it("플레이어 고정은 제목 우클릭으로 바꾸고 외부 클릭은 고정한 경우에만 무시한다", async () => {
 		const transport = createMockTransport();
 		const c = transport.commands;

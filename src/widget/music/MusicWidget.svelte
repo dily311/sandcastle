@@ -4,14 +4,24 @@
 	import type { Snapshot, Action } from "$/app/musicWidget";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import Menu from "$/ui/Menu.svelte";
 	import Range from "$/ui/Range.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import { formatDuration } from "$/app/music";
 	let view = $state.raw<Snapshot | null>(null);
 	let busy = $state(false);
+	let alwaysOnTop = $state(false);
+	let menu = $state<Menu>();
 	let received = 0;
+	let pinRevision = 0;
 	async function poll() {
-		try { const next = await commands.musicWidgetPollV1(); if (next) { view = { ...next, position: next.position ?? 0, duration: next.duration ?? 0, canSeek: next.canSeek && next.duration !== null }; received = performance.now(); } else view = null; }
+		const revision = pinRevision;
+		try {
+			const result = await commands.musicWidgetPollV1();
+			if (revision === pinRevision && !busy) alwaysOnTop = result.alwaysOnTop;
+			const next = result.snapshot;
+			if (next) { view = { ...next, position: next.position ?? 0, duration: next.duration ?? 0, canSeek: next.canSeek && next.duration !== null }; received = performance.now(); } else view = null;
+		}
 		catch { view = null; }
 	}
 	onMount(() => {
@@ -29,17 +39,22 @@
 		return () => clearInterval(timer);
 	});
 	async function send(action: Action) {
-		if (busy || (action.kind !== "close" && !view)) return;
+		const windowAction = action.kind === "close" || action.kind === "set_always_on_top";
+		if (busy || (!windowAction && !view)) return;
 		busy = true;
-		try { await commands.musicWidgetActionV1({ epoch: view?.epoch ?? "", action }); }
+		if (action.kind === "set_always_on_top") pinRevision++;
+		try {
+			const accepted = await commands.musicWidgetActionV1({ epoch: windowAction ? "" : view?.epoch ?? "", action });
+			if (accepted && action.kind === "set_always_on_top") alwaysOnTop = action.enabled;
+		}
 		catch { view = null; }
-		finally { busy = false; }
+		finally { if (action.kind === "set_always_on_top") pinRevision++; busy = false; }
 	}
 </script>
-<main>
+<svelte:window onkeydown={e => menu?.onContextKey(e)} />
+<main oncontextmenu={e => menu?.onContext(e)}>
 	<div class="head">
 		<div class="words"><b>{view?.title || t("music.widgetIdle")}</b><small>{view?.artist || (view ? t("music.widgetManual") : t("music.widgetDisconnected"))}</small></div>
-		<Button onclick={() => send({ kind: "close" })}><Icon name="close" small />{t("common.close")}</Button>
 	</div>
 	<div class="controls">
 		<Button disabled={busy || !view?.canSkip} onclick={() => send({ kind: "previous" })}><Icon name="prevTrack" small />{t("music.previous")}</Button>
@@ -51,6 +66,7 @@
 		<Range label={t("music.seek")} value={view?.position ?? 0} max={view?.duration || 1} disabled={busy || !view?.canSeek} onchange={seconds => send({ kind: "seek", seconds })} />
 		<small>{formatDuration(view?.duration ?? 0)}</small>
 	</div>
+	<Menu bind:this={menu} unseen label={t("music.widget")} items={[{ label: t(alwaysOnTop ? "music.widgetNotAlwaysOnTop" : "music.widgetAlwaysOnTop"), disabled: busy, run: () => void send({ kind: "set_always_on_top", enabled: !alwaysOnTop }) }, { label: t("music.widgetClose"), separated: true, disabled: busy, run: () => void send({ kind: "close" }) }]} />
 </main>
 <style>
 	main {

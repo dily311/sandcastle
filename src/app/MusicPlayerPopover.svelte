@@ -13,7 +13,7 @@
 	import Select from "$/ui/Select.svelte";
 	import { DEFAULT_MUSIC, formatDuration, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
-	import { musicWidgetAvailable, musicWidgetOpen, toggleMusicWidget } from "./musicWidgetHost.svelte";
+	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
 	import { useApp } from "./state.svelte";
 	import { holdYoutube } from "./youtubePlace.svelte";
 
@@ -46,6 +46,7 @@
 	let pressed = $state.raw<typeof track>(undefined);
 	function onContext(e: MouseEvent, song: typeof track) {
 		e.preventDefault();
+		e.stopPropagation();
 		pressed = song;
 		menu?.openAt(e.clientX, e.clientY);
 	}
@@ -155,7 +156,7 @@
 {/snippet}
 
 <!-- Not a button of it: a mouse opened it, and a ring around one of them would only look like a choice. -->
-<div class="player" class:listed={listed && !small} tabindex="-1" data-first data-music-control>
+<div class="player" role="presentation" class:listed={listed && !small} tabindex="-1" data-first data-music-control oncontextmenu={e => { if (!e.defaultPrevented && !(e.target as Element).closest("input, textarea, a, [role=menu]")) onContext(e, track); }} onkeydown={e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { pressed = track; menu?.onContextKey(e, true); } }}>
 	<section class="now" aria-label={t("music.player")}>
 	{#if youtube && music.ytDockOpen}<div class="video" bind:this={video} {@attach holdYoutube}></div>{:else}
 		<div class="cover" role="presentation" oncontextmenu={e => onContext(e, track)}><AlbumArt of={music.pictureOf(current)} large /></div>
@@ -194,7 +195,6 @@
 		</div>
 	{/if}
 
-	{#if musicWidgetAvailable(app)}<Button onclick={() => toggleMusicWidget(app)}>{t(musicWidgetOpen() ? "music.widgetClose" : "music.widgetOpen")}</Button>{/if}
 	<div class="controls">
 		<IconButton icon="playlist" label={t("music.queue")} aria-expanded={listed} aria-haspopup={small ? "dialog" : undefined} onclick={toggleList} />
 		<IconButton icon="shuffle" label={t("music.shuffle")} aria-pressed={music.shuffle} onclick={() => (music.shuffle = !music.shuffle)} />
@@ -232,7 +232,7 @@
 		</div>
 	{/if}
 	<SongActions bind:this={actions} />
-	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }]} />
+	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
 </div>
 
 <style>

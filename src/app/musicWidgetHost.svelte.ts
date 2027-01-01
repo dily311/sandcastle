@@ -3,12 +3,16 @@ import { handleWidgetAction, snapshotOf } from "./musicWidget";
 import { platformOf } from "./music";
 import { showError } from "$/ui/notices.svelte";
 import { t } from "$/i18n/index.svelte";
+import type { MenuItem } from "$/ui/Menu.svelte";
 
 type Host = ReturnType<typeof createHost>;
 const hosts = new WeakMap<AppState, Host>();
 let opened = $state(false);
 export const musicWidgetOpen = () => opened;
 export const musicWidgetAvailable = (app: AppState) => platformOf() === "windows" && !!app.frame.window && !app.transport.remote && !app.notify?.disguiseMode;
+export function musicWidgetMenuItems(app: AppState): MenuItem[] {
+	return musicWidgetAvailable(app) ? [{ label: t(musicWidgetOpen() ? "music.widgetClose" : "music.widgetOpen"), run: () => void toggleMusicWidget(app) }] : [];
+}
 export function connectMusicWidget(app: AppState) {
 	const host = createHost(app);
 	hosts.set(app, host);

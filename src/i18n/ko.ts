@@ -2247,6 +2247,8 @@ export const ko = {
 	"music.widget": "음악 위젯",
 	"music.widgetOpen": "음악 위젯 열기",
 	"music.widgetClose": "음악 위젯 닫기",
+	"music.widgetAlwaysOnTop": "항상 위에 고정",
+	"music.widgetNotAlwaysOnTop": "항상 위에 고정 해제",
 	"music.widgetIdle": "수동 재생 곡 없음",
 	"music.widgetManual": "메인 플레이어",
 	"music.widgetDisconnected": "메인 플레이어 연결 끊김",

@@ -38,6 +38,17 @@
 
 	export const openAt = (x: number, y: number) => popover?.openAt(x, y);
 
+	/** Context Menu key and Shift+F10 mirror a right click on the focused control. */
+	export function onContextKey(e: KeyboardEvent, inPopover = false) {
+		if (e.defaultPrevented || !items.length || (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10"))) return;
+		const target = e.target instanceof HTMLElement ? e.target : document.activeElement;
+		if (!(target instanceof HTMLElement) || target.closest(`input, textarea, a, [role=menu]${inPopover ? "" : ", [popover]"}`)) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const box = target.getBoundingClientRect();
+		popover?.openAt(box.left, box.bottom, target);
+	}
+
 	async function enter(next: number | null) {
 		inside = next;
 		await tick();

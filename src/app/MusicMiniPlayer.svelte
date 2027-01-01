@@ -3,6 +3,8 @@
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Popover from "$/ui/Popover.svelte";
+	import Menu from "$/ui/Menu.svelte";
+	import { musicWidgetMenuItems } from "./musicWidgetHost.svelte";
 	import MusicPlayerPopover from "./MusicPlayerPopover.svelte";
 	import { createMusicFace } from "./musicFace.svelte";
 	import { useApp } from "./state.svelte";
@@ -12,6 +14,7 @@
 	const app = useApp();
 	const { music, layout } = app;
 	const face = createMusicFace(app, () => storyId);
+	let widgetMenu = $state<Menu>();
 </script>
 
 {#snippet words()}
@@ -24,9 +27,10 @@
 
 {#if face.shown && layout.narrow}
 <div class="wrap">
-	<div class="bar" class:asks={face.waits} data-music-control>
+	<div class="bar" role="presentation" class:asks={face.waits} data-music-control oncontextmenu={e => widgetMenu?.onContext(e)} onkeydown={e => widgetMenu?.onContextKey(e)}>
 		<Popover label={face.label} role="dialog" changes pinned={layout.player.pinned} fit button={words}>{#snippet children(close)}<MusicPlayerPopover {close} />{/snippet}</Popover>
 		<IconButton icon={face.playing ? "pause" : "play"} label={t(face.playing ? "music.pause" : "music.play")} disabled={!face.current && !music.manualQueue.length} onclick={music.toggleManual} />
+		<Menu bind:this={widgetMenu} unseen label={t("music.widget")} items={musicWidgetMenuItems(app)} />
 	</div>
 </div>
 {/if}

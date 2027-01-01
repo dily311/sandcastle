@@ -2249,6 +2249,8 @@ export const en: Record<keyof typeof ko, string> = {
 	"music.widget": "Music widget",
 	"music.widgetOpen": "Open music widget",
 	"music.widgetClose": "Close music widget",
+	"music.widgetAlwaysOnTop": "Always on top",
+	"music.widgetNotAlwaysOnTop": "Disable always on top",
 	"music.widgetIdle": "No manual track",
 	"music.widgetManual": "Main player",
 	"music.widgetDisconnected": "Main player disconnected",

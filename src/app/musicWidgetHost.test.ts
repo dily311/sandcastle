@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AppState } from "./state.svelte";
-import { connectMusicWidget, guardMusicWidget, musicWidgetAvailable, musicWidgetOpen, toggleMusicWidget } from "./musicWidgetHost.svelte";
+import { connectMusicWidget, guardMusicWidget, musicWidgetAvailable, musicWidgetMenuItems, musicWidgetOpen, toggleMusicWidget } from "./musicWidgetHost.svelte";
 it("opens only the local Windows player and stops polling on persona change", async () => {
 	vi.useFakeTimers();
 	const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
@@ -17,6 +17,7 @@ it("opens only the local Windows player and stops polling on persona change", as
 		await toggleMusicWidget(app);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(musicWidgetOpen()).toBe(true);
+		expect(musicWidgetMenuItems(app).map(item => item.label)).toEqual(["음악 위젯 닫기"]);
 		expect(request).toHaveBeenCalledOnce();
 		expect(release).not.toHaveBeenCalled();
 		expect(commands.musicWidgetExchangeV1).toHaveBeenCalledWith(expect.objectContaining({ title: "Test track" }));
@@ -30,6 +31,7 @@ it("opens only the local Windows player and stops polling on persona change", as
 		expect(release).toHaveBeenCalledOnce();
 		raw.transport.remote = true;
 		expect(musicWidgetAvailable(app)).toBe(false);
+		expect(musicWidgetMenuItems(app)).toEqual([]);
 		raw.transport.remote = false;
 		raw.notify.disguiseMode = true;
 		expect(musicWidgetAvailable(app)).toBe(false);

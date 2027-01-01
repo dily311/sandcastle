@@ -4,7 +4,10 @@ use crate::AppState;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::{
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State};
@@ -40,8 +43,14 @@ pub enum MusicWidgetActionV1 {
     Pause,
     Previous,
     Next,
-    Seek { seconds: f64 },
+    Seek {
+        seconds: f64,
+    },
     Close,
+    /// A window-local operation, never forwarded to the main player.
+    SetAlwaysOnTop {
+        enabled: bool,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -54,6 +63,12 @@ pub struct MusicWidgetRequestV1 {
 pub struct MusicWidgetExchangeV1 {
     pub open: bool,
     pub request: Option<MusicWidgetRequestV1>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MusicWidgetViewV1 {
+    pub snapshot: Option<MusicWidgetSnapshotV1>,
+    pub always_on_top: bool,
 }
 
 fn bounded(n: f64) -> f64 {
@@ -87,6 +102,7 @@ impl MusicWidgetSnapshotV1 {
             MusicWidgetActionV1::Previous | MusicWidgetActionV1::Next => self.can_skip,
             MusicWidgetActionV1::Seek { seconds } => self.can_seek && seconds.is_finite() && seconds >= 0. && seconds <= self.duration,
             MusicWidgetActionV1::Close => true,
+            MusicWidgetActionV1::SetAlwaysOnTop { .. } => false,
         }
     }
 }
@@ -118,7 +134,12 @@ impl Mailbox {
     }
 }
 #[derive(Default)]
-pub(crate) struct MusicWidgetMailbox(Mutex<Mailbox>);
+pub(crate) struct MusicWidgetMailbox(Mutex<Mailbox>, AtomicBool);
+impl MusicWidgetMailbox {
+    fn always_on_top(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
+    }
+}
 fn clear(app: &AppHandle) {
     if let Some(mailbox) = app.try_state::<MusicWidgetMailbox>() {
         *mailbox.0.lock().unwrap_or_else(|err| err.into_inner()) = Mailbox::default();
@@ -149,10 +170,12 @@ pub async fn music_widget_set_open_v1(app: AppHandle, state: State<'_, AppState>
             return Ok(true);
         }
         clear(&app);
+        let pinned = app.try_state::<MusicWidgetMailbox>().is_some_and(|state| state.always_on_top());
         tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::App("music-widget.html".into()))
             .title("Sandcastle Music")
             .inner_size(320., 156.)
             .resizable(false)
+            .always_on_top(pinned)
             .incognito(true)
             .disable_drag_drop_handler()
             .on_navigation(|url| {
@@ -185,10 +208,13 @@ pub async fn music_widget_exchange_v1(app: AppHandle, snapshot: MusicWidgetSnaps
 }
 #[tauri::command]
 #[specta::specta]
-pub async fn music_widget_poll_v1(app: AppHandle) -> Result<Option<MusicWidgetSnapshotV1>, IpcErrorV1> {
+pub async fn music_widget_poll_v1(app: AppHandle) -> Result<MusicWidgetViewV1, IpcErrorV1> {
     let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
     let view = mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).fresh(Instant::now()).cloned();
-    Ok(view)
+    Ok(MusicWidgetViewV1 {
+        snapshot: view,
+        always_on_top: mailbox.always_on_top(),
+    })
 }
 #[tauri::command]
 #[specta::specta]
@@ -196,6 +222,21 @@ pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV
     if matches!(request.action, MusicWidgetActionV1::Close) {
         destroy(&app);
         return Ok(true);
+    }
+    if let MusicWidgetActionV1::SetAlwaysOnTop { enabled } = request.action {
+        #[cfg(windows)]
+        {
+            let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+            let Some(window) = app.get_webview_window(LABEL) else { return Ok(false) };
+            window.set_always_on_top(enabled).map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            mailbox.1.store(enabled, Ordering::Relaxed);
+            return Ok(true);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = enabled;
+            return Err(error("MUSIC_WIDGET_UNSUPPORTED"));
+        }
     }
     let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
     let accepted = mailbox.0.lock().unwrap_or_else(|err| err.into_inner()).accept(request, Instant::now());
@@ -228,10 +269,21 @@ mod tests {
         assert!(m.exchange(view(), now).is_none());
         assert!(!m.accept(request("43", MusicWidgetActionV1::Play), now));
         assert!(!m.accept(request("42", MusicWidgetActionV1::Seek { seconds: 46. }), now));
+        assert!(!m.accept(request("42", MusicWidgetActionV1::SetAlwaysOnTop { enabled: true }), now));
         assert!(m.accept(request("42", MusicWidgetActionV1::Play), now));
         assert!(!m.accept(request("42", MusicWidgetActionV1::Play), now));
         assert!(m.exchange(view(), now + TTL).is_none());
         assert!(m.fresh(now + TTL + TTL).is_none());
+    }
+
+    #[test]
+    fn pin_preference_survives_mailbox_clear_without_a_player_request() {
+        let state = MusicWidgetMailbox::default();
+        assert!(!state.always_on_top());
+        state.1.store(true, Ordering::Relaxed);
+        *state.0.lock().unwrap() = Mailbox::default();
+        assert!(state.always_on_top());
+        assert!(state.0.lock().unwrap().request.is_none());
     }
 
     #[test]
