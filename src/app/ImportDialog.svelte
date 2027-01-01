@@ -70,7 +70,7 @@
 	</Dialog>
 {:else if imports.report}
 	{@const { counts, people, stories, failed, statusCandidates } = imports.report}
-	<Dialog title={t("tavern.done")} explicitClose={statusCandidates.length > 0} onclose={imports.close}>
+	<Dialog title={t("tavern.done")} explicitClose={Boolean(imports.report?.statusCandidates.length)} onclose={imports.close}>
 		<dl>
 			{#each kinds.filter(kind => counts[kind]) as kind (kind)}<div><dt>{t(`tavern.${kind}`)}</dt><dd>{counts[kind].toLocaleString()}</dd></div>{/each}
 		</dl>

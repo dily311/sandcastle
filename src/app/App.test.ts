@@ -1397,15 +1397,16 @@ describe("앱 뼈대", () => {
 		render(App, { transport });
 		const saved = async () => (await transport.commands.appSettingsGetV1()).media.translation;
 		await fireEvent.click(await screen.findByRole("button", { name: "번역: 사용 안 함" }));
-		await fireEvent.click(screen.getAllByRole("option")[1]);
+		const providers = within(await screen.findByRole("listbox", { name: "번역" }));
+		await fireEvent.click(providers.getByRole("option", { name: /Deterministic Fake/ }));
 		await waitFor(async () => expect((await saved()).enabled).toBe(true));
-		expect((await saved()).profileId).toBeTruthy();
+		expect((await saved()).profileId).toBe("prof-fake-default");
 		await fireEvent.click(await screen.findByRole("button", { name: "번역 모델: 공급자 기본 (fake-v1)" }));
 		await fireEvent.click(await screen.findByRole("option", { name: /^fake-v1/ }));
 		await waitFor(async () => expect((await saved()).model).toBe("fake-v1"));
 		expect(screen.queryByRole("textbox", { name: "번역 모델" })).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: /^번역: / }));
-		await fireEvent.click(screen.getByRole("option", { name: "사용 안 함" }));
+		await fireEvent.click(within(await screen.findByRole("listbox", { name: "번역" })).getByRole("option", { name: "사용 안 함" }));
 		await waitFor(async () => expect((await saved()).enabled).toBe(false));
 		expect(screen.queryByRole("button", { name: /^번역 모델: / })).toBeNull();
 	});
@@ -3315,7 +3316,8 @@ describe("앱 뼈대", () => {
 			const { main, press, add, items } = await open("#/world");
 			await add();
 			await press("새 로어북에 항목 추가");
-			const ask = within(await screen.findByRole("dialog", { name: "새 항목" }));
+			const ask = within(await main.findByRole("region", { name: "새 로어북" }));
+			expect(screen.queryByRole("dialog", { name: "새 항목" })).toBeNull();
 			const keys = ask.getByRole("textbox", { name: "키워드" });
 			await fireEvent.input(keys, { target: { value: "종, /(/" } });
 			expect(ask.getByRole("status")).toHaveTextContent("정규식");
@@ -3324,12 +3326,18 @@ describe("앱 뼈대", () => {
 			expect(ask.queryByRole("status")).toBeNull();
 			await fireEvent.input(ask.getByRole("textbox", { name: "내용" }), { target: { value: "비가 오면 종이 두 번 울린다." } });
 			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
-			expect(await main.findByText("비가 오면 종이 두 번 울린다.")).toBeInTheDocument();
-			const book = (await items("lorebook")).find(i => i.dataJson.includes("종이 두 번"));
-			expect(JSON.parse(book!.dataJson).entries[0].keys).toEqual(["종", pattern]);
-			await press("종 편집");
-			expect(within(await screen.findByRole("dialog", { name: "항목 편집" })).getByRole("textbox", { name: "키워드" })).toHaveValue("종, " + pattern);
-			await fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+			const row = await ask.findByRole("button", { name: /^종 / });
+			expect(row).toHaveAttribute("aria-expanded", "false");
+			await waitFor(async () => {
+				const book = (await items("lorebook")).find(i => i.dataJson.includes("종이 두 번"));
+				expect(JSON.parse(book!.dataJson).entries[0]).toMatchObject({ keys: ["종", pattern], content: "비가 오면 종이 두 번 울린다." });
+			});
+			await fireEvent.click(row);
+			expect(row).toHaveAttribute("aria-expanded", "true");
+			expect(ask.getByRole("textbox", { name: "키워드" })).toHaveValue("종, " + pattern);
+			expect(ask.getByRole("textbox", { name: "내용" })).toHaveValue("비가 오면 종이 두 번 울린다.");
+			await fireEvent.click(ask.getByRole("button", { name: "취소" }));
+			expect(row).toHaveAttribute("aria-expanded", "false");
 			location.hash = "#/world";
 			expect(await main.findByRole("list", { name: "월드인포" })).toBeInTheDocument();
 		});
@@ -3584,6 +3592,7 @@ describe("앱 뼈대", () => {
 			expect(log.mock.calls[0][0]).toMatchObject({ title: "비 오는 날", characterId: "person-yuna" });
 			await fireEvent.click(done.getByRole("button", { name: "캐릭터 보기" }));
 			await waitFor(() => expect(location.hash).toBe("#/characters"));
+			expect(screen.queryByRole("dialog", { name: "불러왔습니다" })).toBeNull();
 		});
 
 		it("캐릭터를 V2 카드, CHARX, 묶음으로도 내보낸다", async () => {

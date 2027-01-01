@@ -119,7 +119,7 @@ describe("목록 모양", () => {
 		await press("여러 개 선택");
 		for (const name of ["하나", "둘"]) await fireEvent.click(await main.findByRole("button", { name }));
 		expect(location.hash).toBe("#/stories");
-		expect(main.getByRole("status")).toHaveTextContent("2");
+		expect(within(main.getByRole("toolbar", { name: "여러 개 선택" })).getByRole("status")).toHaveTextContent("2");
 		await press("삭제");
 		await fireEvent.click(within(await screen.findByRole("dialog", { name: "2개를 삭제할까요?" })).getByRole("button", { name: "삭제" }));
 		await waitFor(() => expect(main.queryByRole("link", { name: "하나" })).toBeNull());
