@@ -90,7 +90,7 @@
 	</div>
 	{#if buttons.length}<QuickReplyBar {buttons} disabled={status === "waiting" || !choice} onpress={b => (b.send ? void submit(b.message) : (text = text.trim() ? `${text}\n${b.message}` : b.message))} />{/if}
 	<form class="sc-edge" data-region="composer" onsubmit={e => (e.preventDefault(), void submit())}>
-		<textarea bind:this={field} rows="1" aria-label={t("agent.ask")} placeholder={t(choice ? "agent.ask" : "story.noProvider")} disabled={!choice} bind:value={text} {onkeydown}></textarea>
+		<textarea bind:this={field} rows="1" aria-label={t("agent.ask")} placeholder={t(choice ? "agent.ask" : "providers.none")} disabled={!choice} bind:value={text} {onkeydown}></textarea>
 		<IconButton icon="send" label={t("story.send")} type="submit" disabled={!text.trim() || status === "waiting" || !choice} />
 	</form>
 </div>

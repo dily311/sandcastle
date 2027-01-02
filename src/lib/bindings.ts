@@ -36,9 +36,13 @@ export const commands = {
 	memoryUpsertBeliefV1: (input: UpsertBeliefInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<CharacterBeliefV1_Serialize>("memory_upsert_belief_v1", { input }, options),
 	memoryListV1: (query: MemoryQueryV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<MemorySnapshotV1_Serialize>("memory_list_v1", { query }, options),
 	memoryMutateItemV1: (input: MutateMemoryItemInputV1, options?: InvokeOptions) => __TAURI_INVOKE<MemoryMutationResultV1>("memory_mutate_item_v1", { input }, options),
-	providerUpsertProfileV1: (input: UpsertProviderProfileInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1>("provider_upsert_profile_v1", { input }, options),
-	providerListProfilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1[]>("provider_list_profiles_v1", undefined, options),
+	providerUpsertProfileV1: (input: UpsertProviderProfileInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize>("provider_upsert_profile_v1", { input }, options),
+	providerListProfilesV1: (options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize[]>("provider_list_profiles_v1", undefined, options),
 	providerSetSecretV1: (profileId: string, secret: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SecretStatusV1>("provider_set_secret_v1", { profileId, secret }, options),
+	providerAddApiKeyV1: (profileId: string, label: string, secret: string, activate: boolean, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize>("provider_add_api_key_v1", { profileId, label, secret, activate }, options),
+	providerRenameApiKeyV1: (profileId: string, keyId: string, label: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize>("provider_rename_api_key_v1", { profileId, keyId, label }, options),
+	providerDeleteApiKeyV1: (profileId: string, keyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize>("provider_delete_api_key_v1", { profileId, keyId }, options),
+	providerSelectApiKeyV1: (profileId: string, keyId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderProfileV1_Serialize>("provider_select_api_key_v1", { profileId, keyId }, options),
 	providerGetBudgetV1: (options?: InvokeOptions) => __TAURI_INVOKE<BudgetSnapshotV1_Serialize>("provider_get_budget_v1", undefined, options),
 	providerSetBudgetPolicyV1: (input: SetBudgetPolicyInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BudgetPolicyV1_Serialize>("provider_set_budget_policy_v1", { input }, options),
 	providerPlanContextV1: (input: ContextPlanInputV1, options?: InvokeOptions) => __TAURI_INVOKE<ContextPlanResultV1>("provider_plan_context_v1", { input }, options),
@@ -3996,9 +4000,21 @@ export type PromptPreviewV1_Serialize = {
 	maxContextTokens: number,
 };
 
+export type ProviderApiKeyV1 = {
+	id: string,
+	profileId: string,
+	label: string,
+	isActive: boolean,
+	sortOrder: number,
+	createdAtMs: string,
+	updatedAtMs: string,
+};
+
 export type ProviderKindV1 = "openai" | "claude" | "gemini" | "vertex" | "novelai" | "fake";
 
-export type ProviderProfileV1 = {
+export type ProviderProfileV1 = ProviderProfileV1_Serialize | ProviderProfileV1_Deserialize;
+
+export type ProviderProfileV1_Deserialize = {
 	id: string,
 	name: string,
 	providerKind: ProviderKindV1,
@@ -4010,6 +4026,24 @@ export type ProviderProfileV1 = {
 	enabled: boolean,
 	createdAtMs: string,
 	updatedAtMs: string,
+	apiKeys?: ProviderApiKeyV1[],
+	activeKeyId?: string | null,
+};
+
+export type ProviderProfileV1_Serialize = {
+	id: string,
+	name: string,
+	providerKind: ProviderKindV1,
+	baseUrl: string,
+	defaultModel: string,
+	hasSecret: boolean,
+	maxContextTokens: number,
+	maxOutputTokens: number,
+	enabled: boolean,
+	createdAtMs: string,
+	updatedAtMs: string,
+	apiKeys: ProviderApiKeyV1[],
+	activeKeyId: string | null,
 };
 
 export type QuietHoursV1 = QuietHoursV1_Serialize | QuietHoursV1_Deserialize;

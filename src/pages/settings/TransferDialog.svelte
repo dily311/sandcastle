@@ -5,7 +5,7 @@
 		LinkRemoteHostV1,
 		LinkTransferDirectionV1,
 		LinkTransferV1_Serialize as LinkTransfer,
-		ProviderProfileV1,
+		ProviderProfileV1_Serialize as ProviderProfileV1,
 	} from "$/lib/bindings";
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";

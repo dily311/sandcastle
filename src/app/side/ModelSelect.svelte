@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { ProviderProfileV1 as Profile, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { ProviderProfileV1_Serialize as Profile, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import ModelPicker from "$/pages/settings/ModelPicker.svelte";
 	import Popover from "$/ui/Popover.svelte";

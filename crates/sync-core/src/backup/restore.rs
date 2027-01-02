@@ -98,6 +98,7 @@ pub fn replace(tx: &Transaction<'_>, archive: Archive) -> Result<Restored> {
         DELETE FROM backup_restore_rev_maps;
         UPDATE sync_target_state SET last_pushed_logical_digest=NULL,last_pushed_bundle_version_tag=NULL;
         UPDATE sync_device_config SET last_sync_at_ms=NULL,last_sync_status='idle',last_sync_error=NULL;
+        DELETE FROM provider_api_keys;
         DELETE FROM provider_profiles WHERE id NOT IN(SELECT profile_id FROM budget_ledger);
         UPDATE provider_profiles SET enabled=0,secret_ref=NULL,secret_bound_target=NULL;
     ")?;

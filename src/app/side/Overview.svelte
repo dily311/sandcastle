@@ -9,6 +9,7 @@
 	import Icon from "$/ui/Icon.svelte";
 	import Hint from "$/ui/Hint.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
+	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Picker from "$/ui/Picker.svelte";
@@ -19,6 +20,7 @@
 	import LazyPart from "../LazyPart.svelte";
 	import { lazy } from "../lazyLoad.svelte";
 	import { isDaily, views } from "../people";
+	import { keyLabel } from "../providers.svelte";
 	import { useApp } from "../state.svelte";
 	import ClockDialog from "./ClockDialog.svelte";
 	import Bgm from "./Bgm.svelte";
@@ -113,6 +115,21 @@
 		const profile = providers.get(id);
 		if (profile) void app.setGeneration(story.id, profile.id, profile.defaultModel);
 	}
+	const keyItems = $derived<MenuItem[]>(
+		choice
+			? [
+					...choice.profile.apiKeys.map((k, i) => ({
+						label: keyLabel(k, i, t),
+						checked: k.isActive,
+						run: () => {
+							if (!k.isActive) void providers.selectKey(choice.profile.id, k.id).catch(e => showError(t("error.save"), e));
+						},
+					})),
+					{ label: t("providers.manageKey"), icon: "settings", separated: choice.profile.apiKeys.length > 0, run: () => app.router.go({ page: "settings", tab: "providers", item: choice.profile.id }) },
+					{ label: t("providers.add"), icon: "plus", run: () => app.router.go({ page: "settings", tab: "providers", item: "new" }) },
+				]
+			: [],
+	);
 </script>
 
 
@@ -124,10 +141,11 @@
 			<div class="control">
 				{#if choice}
 					<Picker label={t("settings.providers")} value={choice.profile.id} options={providers.list.map(p => ({ value: p.id, label: p.name, detail: p.defaultModel }))} onchange={useProfile} />
+					<Menu icon="key" label={t("providers.switchKey")} items={keyItems} />
 				{:else}
 					<span class="note">{t("story.nobody")}</span>
+					<IconButton icon="key" label={t("providers.add")} onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })} />
 				{/if}
-				<IconButton icon="plus" label={t("providers.add")} onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })} />
 			</div>
 		</div>
 		{#if choice}

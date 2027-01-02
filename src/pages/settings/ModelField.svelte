@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import type { ProviderProfileV1 as Profile } from "$/lib/bindings";
+	import type { ProviderProfileV1_Serialize as Profile } from "$/lib/bindings";
 	import { showError } from "$/ui/notices.svelte";
 	import Popover from "$/ui/Popover.svelte";
 	import ModelPicker from "./ModelPicker.svelte";

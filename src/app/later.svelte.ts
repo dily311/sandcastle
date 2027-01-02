@@ -65,7 +65,7 @@ export function createLater(app: () => AppState): Sender {
 		const since = here.personaEpoch;
 		try {
 			const request = one.reply ? here.generationRequest(one.story) : null;
-			if (one.reply && !request) throw new Error(t("story.noProvider"));
+			if (one.reply && !request) throw new Error(t("providers.none"));
 			await here.commands.sendScheduledReplyV1({
 				storyId: one.story, draftId: one.id, ...here.sealed(),
 				profileId: request?.profileId, modelOverride: request?.modelOverride,

@@ -456,7 +456,13 @@ impl From<BackupRestoreInputV1> for RestoreSource {
 }
 
 fn provider_secret_refs(tx: &s::StoryTransaction<'_>) -> s::Result<Vec<String>> {
-    let mut stmt = tx.prepare("SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL")?;
+    let sql = if provider_core::api_keys_table_installed(tx).unwrap_or(false) {
+        "SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL
+         UNION SELECT secret_ref FROM provider_api_keys WHERE secret_ref IS NOT NULL"
+    } else {
+        "SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL"
+    };
+    let mut stmt = tx.prepare(sql)?;
     let refs = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     Ok(refs)
 }

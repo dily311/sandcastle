@@ -4,7 +4,7 @@
 	import { serviceName } from "$/app/services";
 	import { useApp } from "$/app/state.svelte";
 	import { language, t } from "$/i18n/index.svelte";
-	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1 as Profile } from "$/lib/bindings";
+	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1_Serialize as Profile } from "$/lib/bindings";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import { dollars, microOf } from "$/ui/money";

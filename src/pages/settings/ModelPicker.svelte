@@ -2,7 +2,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { language, t } from "$/i18n/index.svelte";
-	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1 as Profile } from "$/lib/bindings";
+	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1_Serialize as Profile } from "$/lib/bindings";
 	import { dollars } from "$/ui/money";
 	import Button from "$/ui/Button.svelte";
 	import Icon from "$/ui/Icon.svelte";

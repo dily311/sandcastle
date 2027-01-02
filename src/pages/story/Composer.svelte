@@ -12,11 +12,10 @@
 	import { useApp } from "$/app/state.svelte";
 	import { EMPTY } from "$/app/unsent.svelte";
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Icon from "$/ui/Icon.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
-	import { showError } from "$/ui/notices.svelte";
+	import { showError, showInfo } from "$/ui/notices.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import Select from "$/ui/Select.svelte";
 	import type { Timeline } from "./timeline.svelte";
@@ -64,7 +63,7 @@
 	const scripts = $derived(userScripts(app, story.id));
 	function press({ message, send: now }: QuickButton) {
 		if (isSlash(message)) return void runner.run(message);
-		if (now) return void send(message);
+		if (now) return !choice ? showInfo(t("providers.none")) : void send(message);
 		const held = app.unsent.draft(key);
 		const next = text.trim() ? `${text}\n${message}` : message;
 		// Words that were only words stay so with a button's text beside them.
@@ -81,6 +80,7 @@
 			setText("");
 			return runner.run(script);
 		}
+		if (!choice) return showInfo(t("providers.none"));
 		if (!(await app.releasePrivate(at, "scene"))) return;
 		const kept = app.unsent.draft(at);
 		// A picture alone still needs words to stand beside in the story.
@@ -110,11 +110,11 @@
 	}
 	const items = $derived<MenuItem[]>([
 		{ label: t("compose.picture"), icon: "image", disabled: pictures.length >= MOST, run: async () => attach(await pick("image/*", true)) },
-		{ label: t("compose.ghostwrite"), icon: "edit", disabled: writing, run: () => timeline.act("ghostwrite", text.trim()) },
+		{ label: t("compose.ghostwrite"), icon: "edit", disabled: writing || !choice, run: () => timeline.act("ghostwrite", text.trim()) },
 		{ label: t("compose.translate"), icon: "translate", disabled: writing || !text.trim(), run: translate },
 		...(app.canTakeBack(key) && !writing ? [{ label: t("compose.takeBack"), icon: "undo" as const, run: () => app.takeBack(key) }] : []),
-		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
-		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !timeline.lastReply, run: () => timeline.act("regenerate") },
+		{ label: t("compose.continue"), icon: "next", separated: true, disabled: writing || !choice, run: () => (timeline.lastReply ? timeline.act("continue") : void send("")) },
+		{ label: t("compose.regenerate"), icon: "refresh", disabled: writing || !choice || !timeline.lastReply, run: () => timeline.act("regenerate") },
 		...more,
 		...(scripts.length ? [{ label: t("library.user_script"), icon: "code" as const, separated: true, disabled: writing || runner.running, items: scripts.map(s => ({ label: s.name, run: () => void runner.run(s.code) })) }] : []),
 		...(pickMany ? [{ label: t("story.pickMany"), icon: "checks" as const, separated: true, disabled: writing || !timeline.events.length, run: pickMany }] : []),
@@ -131,61 +131,57 @@
 </script>
 
 <div class="composer">
-	{#if !choice}
-		<div class="missing sc-edge" data-region="composer"><p>{t("story.noProvider")}</p><Button look="primary" onclick={() => app.router.go({ page: "settings", tab: "providers", item: "new" })}>{t("providers.add")}</Button><Menu label={t("story.add")} items={actions?.items() ?? []} /></div>
-	{:else}
-		{#if suggesting.options.length}<div class="commands"><SlashMenu options={suggesting.options} at={suggesting.at} onpick={complete} /></div>{/if}
-		<form
-			class="sc-edge"
-			data-region="composer"
-			{@attach drop("image/*", attach, { over: "[data-region=main]" })}
-			onsubmit={e => {
+	{#if suggesting.options.length}<div class="commands"><SlashMenu options={suggesting.options} at={suggesting.at} onpick={complete} /></div>{/if}
+	<form
+		class="sc-edge"
+		data-region="composer"
+		{@attach drop("image/*", attach, { over: "[data-region=main]" })}
+		onsubmit={e => {
+			e.preventDefault();
+			void submit();
+		}}
+	>
+		{#if pictures.length}
+			<ul>
+				{#each pictures as sha, i (sha)}
+					<li><Picture sha256={sha} storyId={story.id} channel="scene" /><button type="button" class="sc-press" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
+				{/each}
+			</ul>
+		{/if}
+		<textarea
+			bind:this={field}
+			value={text}
+			readonly={timeline.draft !== null}
+			rows="1"
+			aria-label={t("story.input")}
+			placeholder={timeline.draft === null ? hint : t("compose.drafting")}
+			{onkeydown}
+			oninput={e => setText(e.currentTarget.value)}
+			onpaste={e => {
+				const files = [...(e.clipboardData?.files ?? [])];
+				if (!files.length) return;
 				e.preventDefault();
-				void submit();
+				void attach(files);
 			}}
-		>
-			{#if pictures.length}
-				<ul>
-					{#each pictures as sha, i (sha)}
-						<li><Picture sha256={sha} storyId={story.id} channel="scene" /><button type="button" class="sc-press" aria-label={t("compose.removePicture")} onclick={() => setPictures(pictures.filter((_, at) => at !== i))}><Icon name="close" small /></button></li>
-					{/each}
-				</ul>
+		></textarea>
+		<div class="tools">
+			<Menu icon="plus" label={t("story.add")} {items} />
+			{#if cast.length > 1 && app.telling(story.id).view === "characters"}
+				<span class="whom"><Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} /></span>
 			{/if}
-			<textarea
-				bind:this={field}
-				value={text}
-				readonly={timeline.draft !== null}
-				rows="1"
-				aria-label={t("story.input")}
-				placeholder={timeline.draft === null ? hint : t("compose.drafting")}
-				{onkeydown}
-				oninput={e => setText(e.currentTarget.value)}
-				onpaste={e => {
-					const files = [...(e.clipboardData?.files ?? [])];
-					if (!files.length) return;
-					e.preventDefault();
-					void attach(files);
-				}}
-			></textarea>
-			<div class="tools">
-				<Menu icon="plus" label={t("story.add")} {items} />
-				{#if cast.length > 1 && app.telling(story.id).view === "characters"}
-					<span class="whom"><Select label={t("story.target")} value={target ?? ""} options={[{ value: "", label: t("story.everyone") }, ...cast.map(p => ({ value: p.id, label: p.name }))]} onchange={id => (target = id || null)} /></span>
+			{#if buttons.length}<span class="quick"><QuickReplies {buttons} disabled={writing || runner.running} onpress={press} /></span>{/if}
+			<span class="go" class:writing={writing || runner.running}>
+				{#if runner.running}
+					<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
+				{:else if writing}
+					<IconButton icon="stop" label={t("story.stop")} onclick={timeline.stop} />
+				{:else}
+					<!-- The keyboard stays open for the next line. -->
+					<IconButton icon="send" label={t(text.trim() || pictures.length ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
 				{/if}
-				{#if buttons.length}<span class="quick"><QuickReplies {buttons} disabled={writing || runner.running} onpress={press} /></span>{/if}
-				<span class="go" class:writing={writing || runner.running}>
-					{#if runner.running}
-						<IconButton icon="stop" label={t("slash.stop")} onclick={runner.stop} />
-					{:else if writing}
-						<IconButton icon="stop" label={t("story.stop")} onclick={timeline.stop} />
-					{:else}
-						<!-- The keyboard stays open for the next line. -->
-						<IconButton icon="send" label={t(text.trim() || pictures.length ? "story.send" : "story.continue")} type="submit" onpointerdown={e => document.activeElement === field && e.preventDefault()} />
-					{/if}
-				</span>
-			</div>
-		</form>
-	{/if}
+			</span>
+		</div>
+	</form>
 </div>
 <StoryActions bind:this={actions} {story} />
 {#if asking}<TranslationDialog onclose={() => (asking = false)} ondone={translate} />{/if}
@@ -206,12 +202,9 @@
 		position: absolute;
 		inset: auto var(--space-page) 100%;
 	}
-	form,
-	.missing {
+	form {
 		--edge-shadow: var(--shadow-composer);
 		border-radius: var(--radius-card);
-	}
-	form {
 		display: grid;
 		grid-template-columns: auto minmax(0, 1fr) auto auto;
 		align-items: end;
@@ -220,14 +213,6 @@
 	}
 	form:focus-within:has(textarea:focus-visible) {
 		--edge: var(--color-focus);
-	}
-	.missing {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-12);
-		padding: var(--space-12) var(--space-16);
-		color: var(--color-text-soft);
 	}
 	ul {
 		display: flex;

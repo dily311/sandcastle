@@ -160,11 +160,19 @@ pub async fn story_set_assets_v1(state: State<'_, AppState>, input: EntityAssets
 pub async fn provider_delete_profile_v1(state: State<'_, AppState>, profile_id: String) -> Result<DeleteProfileResultV1, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
     let id = required(profile_id)?;
+    let auth = store.auth.clone();
     let secrets = store.secrets.clone();
     let gone = id.clone();
     let res = store
         .db
-        .execute_write(move |tx| p::delete_profile(tx, secrets.as_ref(), &id).map_err(provider_error))
+        .execute_write(move |tx| {
+            let old_refs = p::profile_secret_refs(tx, &id).map_err(provider_error)?;
+            let out = p::delete_profile(tx, secrets.as_ref(), &id).map_err(provider_error)?;
+            for key in old_refs {
+                auth.clear(&key);
+            }
+            Ok(out)
+        })
         .await
         .map_err(|e| track(&state, e))?;
     store.settings.forget_helper(&gone).map_err(|_| error("APP_SETTINGS_IO_ERROR"))?;

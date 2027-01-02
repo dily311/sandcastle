@@ -13,7 +13,7 @@ import type {
 	MemorySnapshotV1_Serialize as MemorySnapshot,
 	MutateEventInputV1 as MutateEventInput,
 	PersonRecordV1_Serialize as PersonRecord,
-	ProviderProfileV1 as ProviderProfile,
+	ProviderProfileV1_Serialize as ProviderProfile,
 	SecretStatusV1 as SecretStatus,
 	SetBudgetPolicyInputV1_Deserialize as SetBudgetPolicyInput,
 	SetClockInputV1_Deserialize as SetClockInput,

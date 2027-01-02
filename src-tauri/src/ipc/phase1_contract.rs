@@ -516,6 +516,18 @@ pub struct UpsertProviderProfileInputV1 {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderApiKeyV1 {
+    pub id: String,
+    pub profile_id: String,
+    pub label: String,
+    pub is_active: bool,
+    pub sort_order: i32,
+    pub created_at_ms: String,
+    pub updated_at_ms: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderProfileV1 {
     pub id: String,
     pub name: String,
@@ -528,6 +540,10 @@ pub struct ProviderProfileV1 {
     pub enabled: bool,
     pub created_at_ms: String,
     pub updated_at_ms: String,
+    #[serde(default)]
+    pub api_keys: Vec<ProviderApiKeyV1>,
+    #[serde(default)]
+    pub active_key_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -3,7 +3,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { explain } from "$/i18n/errors";
 	import { t } from "$/i18n/index.svelte";
-	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1 as Profile } from "$/lib/bindings";
+	import type { CatalogModelV1_Serialize as CatalogModel, ProviderProfileV1_Serialize as Profile } from "$/lib/bindings";
 	import Button from "$/ui/Button.svelte";
 	import { microOf } from "$/ui/money";
 	import TextField from "$/ui/TextField.svelte";

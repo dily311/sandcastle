@@ -1,11 +1,20 @@
+import type { TextKey } from "$/i18n/index.svelte";
 import type {
 	CatalogModelV1_Serialize as CatalogModel,
 	ModelPriceV1_Deserialize as ModelPrice,
-	ProviderProfileV1 as Profile,
+	ProviderApiKeyV1 as ApiKey,
+	ProviderProfileV1_Serialize as Profile,
 	UpsertProviderProfileInputV1_Deserialize as ProfileInput,
 	commands as Commands,
 } from "$/lib/bindings";
 import { CONTEXT, OUTPUT, type Service } from "./services";
+
+/** Display name for an API key without repeating status badges. */
+export function keyLabel(key: Pick<ApiKey, "label">, index: number, translate: (k: TextKey, v?: Record<string, string>) => string): string {
+	const trimmed = key.label.trim();
+	if (trimmed) return trimmed;
+	return index === 0 ? translate("providers.defaultKey") : translate("providers.numberedKey", { n: String(index + 1) });
+}
 
 /** Limits that fit both the model and a sensible bill. */
 export function limitsFor(model: Pick<CatalogModel, "contextTokens" | "maxOutputTokens">) {
@@ -20,11 +29,14 @@ export function createProviders(commands: typeof Commands) {
 	async function load() {
 		all = await commands.providerListProfilesV1();
 	}
+	function replace(saved: Profile) {
+		all = all.some(p => p.id === saved.id) ? all.map(p => (p.id === saved.id ? saved : p)) : [...all, saved];
+		return saved;
+	}
 	async function save(profile: Profile, patch: Partial<ProfileInput>) {
 		const { id, name, providerKind, baseUrl, defaultModel, maxContextTokens, maxOutputTokens, enabled } = profile;
 		const saved = await commands.providerUpsertProfileV1({ id, name, providerKind, baseUrl, defaultModel, maxContextTokens, maxOutputTokens, enabled, ...patch });
-		all = all.map(p => (p.id === saved.id ? saved : p));
-		return saved;
+		return replace(saved);
 	}
 
 	return {
@@ -58,6 +70,18 @@ export function createProviders(commands: typeof Commands) {
 		async setSecret(id: string, secret: string) {
 			await commands.providerSetSecretV1(id, secret);
 			await load();
+		},
+		async addKey(id: string, label: string, secret: string, activate = true): Promise<Profile> {
+			return replace(await commands.providerAddApiKeyV1(id, label, secret, activate));
+		},
+		async renameKey(id: string, keyId: string, label: string): Promise<Profile> {
+			return replace(await commands.providerRenameApiKeyV1(id, keyId, label));
+		},
+		async deleteKey(id: string, keyId: string): Promise<Profile> {
+			return replace(await commands.providerDeleteApiKeyV1(id, keyId));
+		},
+		async selectKey(id: string, keyId: string): Promise<Profile> {
+			return replace(await commands.providerSelectApiKeyV1(id, keyId));
 		},
 		/** Makes `model` the profile's own, saving the price the provider offers so it can be called. */
 		async pick(profile: Profile, model: CatalogModel): Promise<Profile> {

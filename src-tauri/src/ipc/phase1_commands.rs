@@ -585,9 +585,9 @@ pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: Stri
     let result = store
         .db
         .execute_write(move |tx| {
-            let (_, old_key) = p::profile_metadata(tx, &id).map_err(provider_error)?;
+            let old_refs = p::profile_secret_refs(tx, &id).map_err(provider_error)?;
             let has = p::set_secret(tx, secrets.as_ref(), &id, secret.as_deref()).map_err(provider_error)?;
-            if let Some(key) = old_key {
+            for key in old_refs {
                 auth.clear(&key);
             }
             Ok(has)
@@ -598,6 +598,114 @@ pub async fn provider_set_secret_v1(state: State<'_, AppState>, profile_id: Stri
         profile_id,
         has_secret: result,
     })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn provider_add_api_key_v1(
+    state: State<'_, AppState>,
+    profile_id: String,
+    label: String,
+    secret: String,
+    activate: bool,
+) -> Result<ProviderProfileV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let profile_id = required(profile_id)?;
+    let secret = content(secret)?;
+    let auth = store.auth.clone();
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_write(move |tx| {
+            let (_, before_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            let updated = p::add_api_key(tx, secrets.as_ref(), &profile_id, &label, &secret, activate).map_err(provider_error)?;
+            let (_, after_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            if before_ref != after_ref {
+                if let Some(old) = before_ref {
+                    auth.clear(&old);
+                }
+            }
+            Ok(updated)
+        })
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn provider_rename_api_key_v1(
+    state: State<'_, AppState>,
+    profile_id: String,
+    key_id: String,
+    label: String,
+) -> Result<ProviderProfileV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let profile_id = required(profile_id)?;
+    let key_id = required(key_id)?;
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_write(move |tx| p::rename_api_key(tx, secrets.as_ref(), &profile_id, &key_id, &label).map_err(provider_error))
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn provider_delete_api_key_v1(state: State<'_, AppState>, profile_id: String, key_id: String) -> Result<ProviderProfileV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let profile_id = required(profile_id)?;
+    let key_id = required(key_id)?;
+    let auth = store.auth.clone();
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_write(move |tx| {
+            let (_, before_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            let deleted_ref = p::api_key_secret_ref(tx, &profile_id, &key_id).map_err(provider_error)?;
+            let updated = p::delete_api_key(tx, secrets.as_ref(), &profile_id, &key_id).map_err(provider_error)?;
+            let (_, after_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            if let Some(old) = deleted_ref {
+                auth.clear(&old);
+            }
+            if before_ref != after_ref {
+                if let Some(old) = before_ref {
+                    auth.clear(&old);
+                }
+            }
+            Ok(updated)
+        })
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn provider_select_api_key_v1(state: State<'_, AppState>, profile_id: String, key_id: String) -> Result<ProviderProfileV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let profile_id = required(profile_id)?;
+    let key_id = required(key_id)?;
+    let auth = store.auth.clone();
+    let secrets = store.secrets.clone();
+    let result = store
+        .db
+        .execute_write(move |tx| {
+            let (_, before_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            let updated = p::select_api_key(tx, secrets.as_ref(), &profile_id, &key_id).map_err(provider_error)?;
+            let (_, after_ref) = p::profile_metadata(tx, &profile_id).map_err(provider_error)?;
+            if before_ref != after_ref {
+                if let Some(old) = before_ref {
+                    auth.clear(&old);
+                }
+            }
+            Ok(updated)
+        })
+        .await
+        .map_err(|err| track(&state, err))?;
+    result.try_into()
 }
 
 #[tauri::command]

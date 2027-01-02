@@ -94,6 +94,22 @@ mod tests {
         for role in [LinkRole::Chat, LinkRole::Manage, LinkRole::TransferOnly] {
             for kind in [PeerKind::App, PeerKind::Browser] {
                 assert!(!check_command_access(role, kind, "provider_set_secret_v1"));
+                assert!(!check_command_access(role, kind, "provider_add_api_key_v1"));
+                assert!(!check_command_access(
+                    role,
+                    kind,
+                    "provider_rename_api_key_v1"
+                ));
+                assert!(!check_command_access(
+                    role,
+                    kind,
+                    "provider_delete_api_key_v1"
+                ));
+                assert!(!check_command_access(
+                    role,
+                    kind,
+                    "provider_select_api_key_v1"
+                ));
                 assert!(!check_command_access(role, kind, "data_reset_all_v1"));
                 assert!(!check_command_access(role, kind, "device_link_start_v1"));
                 assert!(!check_command_access(role, kind, "html_view_v1"));

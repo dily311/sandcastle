@@ -43,6 +43,7 @@ pub fn migrations() -> Vec<story_core::SchemaMigration> {
         DELETED_BLOBS_MIGRATION,
         PENDING_IMAGE_RESULTS_MIGRATION,
         MEMORY_ASSISTANT_PROVENANCE_MIGRATION,
+        part(24, "0024_provider_api_keys_v1", provider_core::API_KEYS_SQL),
     ]
 }
 pub fn open_db(dir: &std::path::Path) -> Result<story_core::StoryDbActor> {

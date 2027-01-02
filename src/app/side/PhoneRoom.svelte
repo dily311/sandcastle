@@ -412,7 +412,6 @@
 	{:else if room.writing}<IconButton icon="stop" label={t("story.stop")} onclick={() => room.stop()} />
 	{:else}<IconButton icon="send" label={t("phone.send")} type="submit" disabled={(!draft.trim() && !pictures.length) || (!as && !app.generation(story.id))} />{/if}
 </form>
-{#if !app.generation(story.id)}<p class="note">{t("story.noProvider")}</p>{/if}
 {#if tray === "plus"}<PhoneTray {tiles} />
 {:else if tray === "stickers"}
 	<div class="stickers" role="group" aria-label={t("phone.stickers")}>

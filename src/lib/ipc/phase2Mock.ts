@@ -4,7 +4,7 @@ import type {
 	GenerateOutcomePayloadV1 as GenerateOutcomePayload,
 	HeldDraftV1_Serialize as HeldDraft,
 	IpcErrorV1,
-	ProviderProfileV1 as ProviderProfile,
+	ProviderProfileV1_Deserialize as ProviderProfile,
 	StartGenerateInputV1_Deserialize as StartGenerateInput,
 	TaskEventV1_Serialize as TaskEvent,
 	TaskRecordV1_Serialize as Task,

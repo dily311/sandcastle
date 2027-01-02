@@ -1,4 +1,4 @@
-import type { CatalogModelV1_Serialize as CatalogModel, IpcErrorV1, ModelPriceV1_Serialize as ModelPrice, ProviderProfileV1 as Profile, commands } from "$/lib/bindings";
+import type { CatalogModelV1_Serialize as CatalogModel, IpcErrorV1, ModelPriceV1_Serialize as ModelPrice, ProviderProfileV1_Serialize as Profile, commands } from "$/lib/bindings";
 
 type PriceCommands = Pick<typeof commands, "providerModelCatalogV1" | "providerModelPriceV1" | "providerSetModelPriceV1" | "providerDeleteProfileV1">;
 

@@ -190,6 +190,19 @@ impl TryFrom<memory_core::SharedBeliefProjection> for SharedBeliefProjectionV1 {
         })
     }
 }
+impl From<provider_core::ProviderApiKey> for ProviderApiKeyV1 {
+    fn from(x: provider_core::ProviderApiKey) -> Self {
+        Self {
+            id: x.id,
+            profile_id: x.profile_id,
+            label: x.label,
+            is_active: x.is_active,
+            sort_order: i32::try_from(x.sort_order).unwrap_or(i32::MAX),
+            created_at_ms: x.created_at_ms.to_string(),
+            updated_at_ms: x.updated_at_ms.to_string(),
+        }
+    }
+}
 impl TryFrom<provider_core::ProviderProfile> for ProviderProfileV1 {
     type Error = IpcErrorV1;
     fn try_from(x: provider_core::ProviderProfile) -> Result<Self, Self::Error> {
@@ -205,6 +218,8 @@ impl TryFrom<provider_core::ProviderProfile> for ProviderProfileV1 {
             enabled: x.enabled,
             created_at_ms: x.created_at_ms.to_string(),
             updated_at_ms: x.updated_at_ms.to_string(),
+            api_keys: x.api_keys.into_iter().map(Into::into).collect(),
+            active_key_id: x.active_key_id,
         })
     }
 }

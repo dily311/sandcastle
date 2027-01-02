@@ -11,6 +11,17 @@ pub struct UpsertProviderProfileInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderApiKey {
+    pub id: String,
+    pub profile_id: String,
+    pub label: String,
+    pub is_active: bool,
+    pub sort_order: i64,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderProfile {
     pub id: String,
     pub name: String,
@@ -26,6 +37,8 @@ pub struct ProviderProfile {
     pub updated_at_ms: i64,
     /// Prices saved for models of this profile.
     pub prices: std::collections::BTreeMap<String, crate::ModelPrice>,
+    pub api_keys: Vec<ProviderApiKey>,
+    pub active_key_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

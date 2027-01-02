@@ -651,7 +651,7 @@ export function createApp(transport: TaskTransport) {
 		/** One call. Fills in the words and leaves the picture alone. */
 		async decorateProfile(id: string, personId: string) {
 			const choice = this.generation(id);
-			if (!choice) return showInfo(t("story.noProvider"));
+			if (!choice) return showInfo(t("providers.none"));
 			try {
 				const words = await commands.phoneProfileGenerateV1(id, personId, choice.profile.id, choice.model);
 				const [story, person] = [this.story(id), people.find(p => p.id === personId)];
@@ -667,7 +667,7 @@ export function createApp(transport: TaskTransport) {
 		async refreshFeed(id: string) {
 			if (!this.contactsOf(id).length) return showInfo(t("feed.noContacts"));
 			const choice = this.generation(id);
-			if (!choice) return showInfo(t("story.noProvider"));
+			if (!choice) return showInfo(t("providers.none"));
 			try {
 				const { expectedVisibilityEpoch, expectedRestoreGeneration } = fence();
 				const added = await commands.phoneFeedRefreshV1(id, choice.profile.id, choice.model, expectedVisibilityEpoch, expectedRestoreGeneration);

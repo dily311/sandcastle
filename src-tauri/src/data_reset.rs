@@ -97,11 +97,20 @@ fn marker(dir: &Path) -> PathBuf {
 
 fn secret_refs(dir: &Path) -> story_core::rusqlite::Result<Vec<String>> {
     let db = Connection::open_with_flags(dir.join("story.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let mut stmt = db.prepare(
+    let has_pool = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='provider_api_keys'")?
+        .exists([])?;
+    let sql = if has_pool {
+        "SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL
+         UNION SELECT secret_ref FROM provider_api_keys WHERE secret_ref IS NOT NULL
+         UNION SELECT passphrase_secret_ref FROM sync_device_config WHERE passphrase_secret_ref IS NOT NULL
+         UNION SELECT drive_token_secret_ref FROM sync_device_config WHERE drive_token_secret_ref IS NOT NULL"
+    } else {
         "SELECT secret_ref FROM provider_profiles WHERE secret_ref IS NOT NULL
          UNION SELECT passphrase_secret_ref FROM sync_device_config WHERE passphrase_secret_ref IS NOT NULL
-         UNION SELECT drive_token_secret_ref FROM sync_device_config WHERE drive_token_secret_ref IS NOT NULL",
-    )?;
+         UNION SELECT drive_token_secret_ref FROM sync_device_config WHERE drive_token_secret_ref IS NOT NULL"
+    };
+    let mut stmt = db.prepare(sql)?;
     let refs = stmt.query_map([], |r| r.get(0))?.collect();
     refs
 }
@@ -296,6 +305,7 @@ mod tests {
         sync_once(&store).await;
         fill(
             "INSERT INTO provider_profiles VALUES('a','A','fake','','m','key-a',10,2,1,1,1,NULL);
+             INSERT INTO provider_api_keys VALUES('ka1','a','Main','key-a','fake:',1,0,1,1),('ka2','a','Backup','key-a-backup','fake:',0,1,1,1);
              UPDATE sync_device_config SET passphrase_secret_ref='key-pass',drive_token_secret_ref='key-drive'",
         )
         .await
@@ -351,7 +361,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let secrets = InMemorySecretStore::default();
         assert_eq!(run_pending(dir.path(), &secrets).unwrap(), Outcome::NotRequested);
-        for key in ["key-a", "key-pass", "key-drive", "someone-else"] {
+        for key in ["key-a", "key-a-backup", "key-pass", "key-drive", "someone-else"] {
             secrets.set(key, Some("value")).unwrap();
         }
         used_folder(dir.path()).await;
@@ -359,7 +369,7 @@ mod tests {
         assert_eq!(done, Outcome::Erased { all_secrets_erased: true });
         assert_eq!(names(dir.path()), ["bgm_audio-not-owned.txt", "my-notes.txt", "state", "story.db.txt"]);
         assert_eq!(names(&dir.path().join("state")), ["instance.lock"]);
-        for key in ["key-a", "key-pass", "key-drive"] {
+        for key in ["key-a", "key-a-backup", "key-pass", "key-drive"] {
             assert!(!secrets.has(key).unwrap());
         }
         assert!(secrets.has("someone-else").unwrap());

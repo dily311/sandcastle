@@ -12,7 +12,9 @@ import type {
 	MemorySnapshotV1_Serialize as MemorySnapshot,
 	PersonKindV1 as PersonKind,
 	PersonRecordV1_Serialize as PersonRecord,
-	ProviderProfileV1 as ProviderProfile,
+	ProviderApiKeyV1 as ProviderApiKey,
+	ProviderProfileV1_Deserialize as ProviderProfileFixture,
+	ProviderProfileV1_Serialize as ProviderProfile,
 	BudgetPolicyV1_Serialize as BudgetPolicy,
 	BudgetSnapshotV1_Serialize as BudgetSnapshot,
 	SharedBeliefProjectionV1 as SharedBeliefProjection,
@@ -35,7 +37,7 @@ export interface Phase1Fixtures {
 	memorySingleSpeaker: MemorySnapshot;
 	memoryGroupFiltered: MemorySnapshot;
 	memoryMutationResult: MemoryMutationResult;
-	providerProfiles: ProviderProfile[];
+	providerProfiles: ProviderProfileFixture[];
 	budgetSnapshot: BudgetSnapshot;
 	contextPlan: ContextPlanResult;
 	errors: {
@@ -77,6 +79,10 @@ type Phase1Commands = Pick<
 	| "providerUpsertProfileV1"
 	| "providerListProfilesV1"
 	| "providerSetSecretV1"
+	| "providerAddApiKeyV1"
+	| "providerRenameApiKeyV1"
+	| "providerDeleteApiKeyV1"
+	| "providerSelectApiKeyV1"
 	| "providerGetBudgetV1"
 	| "providerSetBudgetPolicyV1"
 	| "providerPlanContextV1"
@@ -265,8 +271,31 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 	const characterMemories: CharacterMemory[] = structuredClone(phase1Fixtures.memorySingleSpeaker.characterMemories);
 	const invalidations: MemoryInvalidation[] = [];
 
-	const profiles: ProviderProfile[] = structuredClone(phase1Fixtures.providerProfiles);
 	const secrets = new Map<string, string>();
+	const keySecrets = new Map<string, Map<string, string>>();
+	const profiles: ProviderProfile[] = structuredClone(phase1Fixtures.providerProfiles).map(p => {
+		const apiKeys: ProviderApiKey[] = p.apiKeys ? structuredClone(p.apiKeys) : [];
+		if (p.hasSecret && apiKeys.length === 0) {
+			apiKeys.push({
+				id: p.id,
+				profileId: p.id,
+				label: "",
+				isActive: true,
+				sortOrder: 0,
+				createdAtMs: p.createdAtMs,
+				updatedAtMs: p.updatedAtMs,
+			});
+			keySecrets.set(p.id, new Map([[p.id, "fixture-secret"]]));
+			secrets.set(p.id, "fixture-secret");
+		}
+		const active = apiKeys.find(k => k.isActive) ?? null;
+		return {
+			...p,
+			apiKeys,
+			activeKeyId: active?.id ?? null,
+			hasSecret: active !== null,
+		};
+	});
 	const budget: BudgetSnapshot = structuredClone(phase1Fixtures.budgetSnapshot);
 
 	const bumpRevision = () => {
@@ -408,7 +437,23 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 		}
 	}
 
+	function syncProfileKeys(p: ProviderProfile) {
+		p.apiKeys.sort((a, b) => a.sortOrder - b.sortOrder || Number(BigInt(a.createdAtMs) - BigInt(b.createdAtMs)) || a.id.localeCompare(b.id));
+		const active = p.apiKeys.find(k => k.isActive) ?? null;
+		p.activeKeyId = active?.id ?? null;
+		const pool = keySecrets.get(p.id);
+		const activeSecret = active && pool ? pool.get(active.id) : undefined;
+		if (active && activeSecret !== undefined) {
+			secrets.set(p.id, activeSecret);
+			p.hasSecret = true;
+		} else {
+			secrets.delete(p.id);
+			p.hasSecret = false;
+		}
+	}
+
 	function profileView(p: ProviderProfile): ProviderProfile {
+		syncProfileKeys(p);
 		return { ...structuredClone(p), hasSecret: secrets.has(p.id) };
 	}
 
@@ -1216,6 +1261,9 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			const ts = nowMs();
 			const existing = profiles.find(p => p.id === id);
 			if (existing) {
+				if ((existing.providerKind !== input.providerKind || existing.baseUrl !== baseUrl) && existing.apiKeys.length > 0) {
+					throw { code: "VALIDATION_ERROR", message: "Cannot change provider or base URL while keys exist", retryable: false } satisfies IpcErrorV1;
+				}
 				existing.name = name;
 				existing.providerKind = input.providerKind;
 				existing.baseUrl = baseUrl;
@@ -1238,6 +1286,8 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 				enabled: input.enabled,
 				createdAtMs: ts,
 				updatedAtMs: ts,
+				apiKeys: [],
+				activeKeyId: null,
 			};
 			profiles.push(profile);
 			return profileView(profile);
@@ -1253,19 +1303,144 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			const id = requireText(profileId, "profileId");
 			const profile = profiles.find(p => p.id === id);
 			if (!profile) {
-				throw { code: "PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
+				throw { code: "PROVIDER_PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
 			}
 			const cleaned = normOpt(secret);
+			const ts = nowMs();
 			if (cleaned !== null) {
-				secrets.set(id, cleaned);
-				profile.hasSecret = true;
+				if (profile.baseUrl.startsWith("http://")) {
+					throw { code: "VALIDATION_ERROR", message: "Cannot store key on http:// profile", retryable: false } satisfies IpcErrorV1;
+				}
+				let pool = keySecrets.get(id);
+				if (!pool) {
+					pool = new Map();
+					keySecrets.set(id, pool);
+				}
+				const active = profile.apiKeys.find(k => k.isActive);
+				if (active) {
+					active.updatedAtMs = ts;
+					pool.set(active.id, cleaned);
+				} else {
+					const keyId = nextId("key");
+					const sortOrder = profile.apiKeys.reduce((m, k) => Math.max(m, k.sortOrder + 1), 0);
+					profile.apiKeys.push({
+						id: keyId,
+						profileId: id,
+						label: "",
+						isActive: true,
+						sortOrder,
+						createdAtMs: ts,
+						updatedAtMs: ts,
+					});
+					pool.set(keyId, cleaned);
+				}
 			} else {
-				secrets.delete(id);
-				profile.hasSecret = false;
+				profile.apiKeys = [];
+				keySecrets.delete(id);
 			}
-			profile.updatedAtMs = nowMs();
+			profile.updatedAtMs = ts;
+			syncProfileKeys(profile);
 			// Never echo secret value back.
 			return { profileId: id, hasSecret: secrets.has(id) };
+		},
+
+		providerAddApiKeyV1: async (profileId, label, secret, activate) => {
+			requireReady();
+			const id = requireText(profileId, "profileId");
+			const raw = requireText(secret, "secret");
+			const profile = profiles.find(p => p.id === id);
+			if (!profile) {
+				throw { code: "PROVIDER_PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			if (profile.baseUrl.startsWith("http://")) {
+				throw { code: "VALIDATION_ERROR", message: "Cannot store key on http:// profile", retryable: false } satisfies IpcErrorV1;
+			}
+			let pool = keySecrets.get(id);
+			if (!pool) {
+				pool = new Map();
+				keySecrets.set(id, pool);
+			}
+			const makeActive = activate || profile.apiKeys.length === 0 || !profile.apiKeys.some(k => k.isActive);
+			if (makeActive) {
+				for (const k of profile.apiKeys) k.isActive = false;
+			}
+			const ts = nowMs();
+			const keyId = nextId("key");
+			const sortOrder = profile.apiKeys.reduce((m, k) => Math.max(m, k.sortOrder + 1), 0);
+			profile.apiKeys.push({
+				id: keyId,
+				profileId: id,
+				label: (label ?? "").trim(),
+				isActive: makeActive,
+				sortOrder,
+				createdAtMs: ts,
+				updatedAtMs: ts,
+			});
+			pool.set(keyId, raw);
+			profile.updatedAtMs = ts;
+			return profileView(profile);
+		},
+
+		providerRenameApiKeyV1: async (profileId, keyId, label) => {
+			requireReady();
+			const id = requireText(profileId, "profileId");
+			const kid = requireText(keyId, "keyId");
+			const profile = profiles.find(p => p.id === id);
+			if (!profile) {
+				throw { code: "PROVIDER_PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const found = profile.apiKeys.find(k => k.id === kid);
+			if (!found) {
+				throw { code: "VALIDATION_ERROR", message: `API key ${kid} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const ts = nowMs();
+			found.label = (label ?? "").trim();
+			found.updatedAtMs = ts;
+			profile.updatedAtMs = ts;
+			return profileView(profile);
+		},
+
+		providerDeleteApiKeyV1: async (profileId, keyId) => {
+			requireReady();
+			const id = requireText(profileId, "profileId");
+			const kid = requireText(keyId, "keyId");
+			const profile = profiles.find(p => p.id === id);
+			if (!profile) {
+				throw { code: "PROVIDER_PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const at = profile.apiKeys.findIndex(k => k.id === kid);
+			if (at < 0) {
+				throw { code: "VALIDATION_ERROR", message: `API key ${kid} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const [removed] = profile.apiKeys.splice(at, 1);
+			keySecrets.get(id)?.delete(kid);
+			const ts = nowMs();
+			if (removed.isActive && profile.apiKeys.length > 0) {
+				profile.apiKeys.sort((a, b) => a.sortOrder - b.sortOrder || Number(BigInt(a.createdAtMs) - BigInt(b.createdAtMs)) || a.id.localeCompare(b.id));
+				profile.apiKeys[0].isActive = true;
+				profile.apiKeys[0].updatedAtMs = ts;
+			}
+			profile.updatedAtMs = ts;
+			return profileView(profile);
+		},
+
+		providerSelectApiKeyV1: async (profileId, keyId) => {
+			requireReady();
+			const id = requireText(profileId, "profileId");
+			const kid = requireText(keyId, "keyId");
+			const profile = profiles.find(p => p.id === id);
+			if (!profile) {
+				throw { code: "PROVIDER_PROFILE_NOT_FOUND", message: `Provider profile ${id} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const found = profile.apiKeys.find(k => k.id === kid);
+			if (!found) {
+				throw { code: "VALIDATION_ERROR", message: `API key ${kid} not found`, retryable: false } satisfies IpcErrorV1;
+			}
+			const ts = nowMs();
+			for (const k of profile.apiKeys) k.isActive = k.id === kid;
+			found.updatedAtMs = ts;
+			profile.updatedAtMs = ts;
+			return profileView(profile);
 		},
 
 		providerGetBudgetV1: async () => {
@@ -1325,6 +1500,7 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 			const at = profiles.findIndex(p => p.id === profileId);
 			if (at >= 0) profiles.splice(at, 1);
 			secrets.delete(profileId);
+			keySecrets.delete(profileId);
 		},
 		hasSecret: profileId => secrets.has(profileId),
 		tipSeqOf: storyId => tipSeqOf(storyId),

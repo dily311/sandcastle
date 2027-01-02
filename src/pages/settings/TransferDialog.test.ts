@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	LinkStatusV1_Serialize as LinkStatus,
 	LinkTransferV1_Serialize as LinkTransfer,
-	ProviderProfileV1,
+	ProviderProfileV1_Serialize as ProviderProfileV1,
 } from "$/lib/bindings";
 import { createMockTransport } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
@@ -34,6 +34,8 @@ const PROFILES: ProviderProfileV1[] = [
 		enabled: true,
 		createdAtMs: "1000",
 		updatedAtMs: "1000",
+		apiKeys: [],
+		activeKeyId: null,
 	},
 	{
 		id: "prof-claude",
@@ -47,6 +49,8 @@ const PROFILES: ProviderProfileV1[] = [
 		enabled: true,
 		createdAtMs: "1000",
 		updatedAtMs: "1000",
+		apiKeys: [],
+		activeKeyId: null,
 	},
 ];
 

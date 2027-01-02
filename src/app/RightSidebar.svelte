@@ -13,7 +13,6 @@
 	import Overview from "./side/Overview.svelte";
 	import Phone from "./side/Phone.svelte";
 	import Pictures from "./side/Pictures.svelte";
-	import Status from "./side/Status.svelte";
 	import StoryScripts from "./side/StoryScripts.svelte";
 	import { useApp } from "./state.svelte";
 
@@ -27,7 +26,6 @@
 		{ id: "memory", icon: "database", view: Memories },
 		{ id: "pictures", icon: "image", view: Pictures },
 		{ id: "cast", icon: "cast", view: Cast },
-		{ id: "status", icon: "variable", view: Status },
 		{ id: "phone", icon: "phone", view: Phone },
 		{ id: "scripts", icon: "code", view: StoryScripts },
 	] as const;

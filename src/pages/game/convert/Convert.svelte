@@ -31,7 +31,7 @@
 		<Button look="primary" disabled={!work.left || !choice} onclick={work.start}>{t("game.convertStart")}</Button>
 	{/if}
 </div>
-{#if !choice}<p>{t("story.noProvider")}</p>{/if}
+{#if !choice}<p>{t("providers.none")}</p>{/if}
 {#if work.missing.length && !work.running}
 	<section aria-label={t("game.convertMissing")}>
 		<h4>{t("game.convertMissing")}</h4>

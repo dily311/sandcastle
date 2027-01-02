@@ -182,6 +182,8 @@ fn wire_prefix_bytes_stay_identical_when_zone2_trims_under_full_context() {
         enabled: true,
         created_at_ms: 0,
         updated_at_ms: 0,
+        api_keys: Vec::new(),
+        active_key_id: None,
     };
     let system = format!("Fixed system prompt: {}", "1".repeat(600));
     let history = vec![
@@ -470,6 +472,8 @@ fn leading_assistant_zone1_wire_starts_with_user_for_all_providers() {
         enabled: true,
         created_at_ms: 0,
         updated_at_ms: 0,
+        api_keys: Vec::new(),
+        active_key_id: None,
     };
 
     // Case 1: Assistant-only greeting/monologue frozen into Zone 1
@@ -653,6 +657,8 @@ async fn live_gemini4_implicit_caching_probe() {
             enabled: true,
             created_at_ms: 0,
             updated_at_ms: 0,
+            api_keys: Vec::new(),
+            active_key_id: None,
         };
         let system = build_lore(chapters);
         let history = if leading_assistant_only {

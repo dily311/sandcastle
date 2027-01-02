@@ -449,12 +449,77 @@ describe("앱 뼈대", () => {
 			await main.findByRole("heading", { level: 2, name: "OpenRouter" });
 			expect(main.getAllByText("OpenRouter")).toHaveLength(1);
 			expect(screen.queryByLabelText("새 키")).toBeNull();
-			await fireEvent.click(await main.findByRole("button", { name: "API 키 관리" }));
-			const dialog = within(await screen.findByRole("dialog", { name: "API 키" }));
+			await fireEvent.click(await main.findByRole("button", { name: "API 키 추가" }));
+			const dialog = within(await screen.findByRole("dialog", { name: "API 키 추가" }));
 			await fireEvent.input(dialog.getByLabelText("새 키"), { target: { value: "sk-new" } });
 			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
 			await answered();
 			expect((await transport.commands.providerListProfilesV1()).find(p => p.id === profile.id)?.hasSecret).toBe(true);
+		});
+
+		it("공급자마다 여러 API 키를 등록·별칭 변경·전환·삭제하고 오른쪽 사이드바에서도 전환한다", async () => {
+			const transport = createMockTransport();
+			await transport.commands.providerDeleteProfileV1("prof-fake-default");
+			const profile = await transport.commands.providerUpsertProfileV1({ name: "OpenRouter", providerKind: "openai", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "mock/offered", maxContextTokens: 32000, maxOutputTokens: 1000, enabled: true });
+			await transport.commands.providerSetModelPriceV1(profile.id, "mock/offered", { input: 100000, output: 500000, cacheRead: null, cacheWrite: null, long: null });
+			await transport.commands.appSettingsSetV1({ defaultProfileId: profile.id });
+			history.replaceState(null, "", `#/settings/providers/${profile.id}`);
+			render(App, { transport });
+
+			const settings = within(await screen.findByRole("dialog", { name: "설정" }));
+			await fireEvent.click(await settings.findByRole("button", { name: "API 키 추가" }));
+			let dialog = within(await screen.findByRole("dialog", { name: "API 키 추가" }));
+			await fireEvent.input(dialog.getByLabelText("새 키"), { target: { value: "sk-default-1" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+			expect(await settings.findByRole("radio", { name: "기본 키" })).toHaveAttribute("aria-checked", "true");
+
+			await fireEvent.click(settings.getByRole("button", { name: "API 키 추가" }));
+			dialog = within(await screen.findByRole("dialog", { name: "API 키 추가" }));
+			await fireEvent.input(dialog.getByLabelText("별칭 (선택)"), { target: { value: "보조 키" } });
+			await fireEvent.input(dialog.getByLabelText("새 키"), { target: { value: "sk-backup-2" } });
+			await fireEvent.click(dialog.getByRole("button", { name: "저장" }));
+			expect(await settings.findByRole("radio", { name: "보조 키" })).toHaveAttribute("aria-checked", "true");
+			expect(settings.getByRole("radio", { name: "기본 키" })).toHaveAttribute("aria-checked", "false");
+
+			await fireEvent.click(settings.getByRole("button", { name: "기본 키 별칭 변경" }));
+			const renameDlg = within(await screen.findByRole("dialog", { name: "키 별칭 변경" }));
+			await fireEvent.input(renameDlg.getByLabelText("별칭 (선택)"), { target: { value: "주력 키" } });
+			await fireEvent.click(renameDlg.getByRole("button", { name: "저장" }));
+			expect(await settings.findByRole("radio", { name: "주력 키" })).toBeInTheDocument();
+
+			location.hash = "#/story/story-root";
+			const side = within(await screen.findByRole("complementary", { name: "이야기 정보" }));
+			await fireEvent.click(await side.findByRole("button", { name: "API 키 전환" }));
+			await fireEvent.click(await screen.findByRole("menuitemradio", { name: "주력 키" }));
+			await waitFor(async () => {
+				const updated = (await transport.commands.providerListProfilesV1()).find(p => p.id === profile.id)!;
+				expect(updated.apiKeys.find(k => k.id === updated.activeKeyId)?.label).toBe("주력 키");
+			});
+
+			location.hash = `#/settings/providers/${profile.id}`;
+			const settingsAgain = within(await screen.findByRole("dialog", { name: "설정" }));
+			await fireEvent.click(await settingsAgain.findByRole("button", { name: "주력 키 삭제" }));
+			await waitFor(() => expect(settingsAgain.getByRole("radio", { name: "보조 키" })).toHaveAttribute("aria-checked", "true"));
+		});
+
+		it("공급자 미연결 시에도 안내 배너 없이 입력창을 유지하고 초안을 보존한다", async () => {
+			const transport = createMockTransport();
+			await transport.commands.providerDeleteProfileV1("prof-fake-default");
+			history.replaceState(null, "", "#/story/story-root");
+			render(App, { transport });
+			await nav();
+			const main = within(screen.getByRole("main"));
+			const input = await main.findByRole("textbox", { name: "다음에 무슨 일이 일어날까요?" });
+			expect(screen.queryByText(/AI를 연결하면/)).toBeNull();
+			await fireEvent.input(input, { target: { value: "초안 유지 확인" } });
+			await fireEvent.click(main.getByRole("button", { name: "보내기" }));
+			await waitFor(() => expect(screen.getAllByRole("status").some(el => el.textContent?.includes("아직 연결한 공급자가 없습니다."))).toBe(true));
+			expect(input).toHaveValue("초안 유지 확인");
+
+			await fireEvent.click(main.getByRole("button", { name: "추가" }));
+			for (const aiItem of ["대필", "이어서 응답 받기", "마지막 응답 재생성"]) {
+				expect(await screen.findByRole("menuitem", { name: aiItem })).toBeDisabled();
+			}
 		});
 
 		it("키가 틀리면 이유를 보여 주고 아무것도 남기지 않는다", async () => {
@@ -2317,27 +2382,23 @@ describe("앱 뼈대", () => {
 			expect(location.hash).toBe(`#/world/${lorebookIds.at(-1)}`);
 		});
 
-		it("상태창에서 변수를 더하고 고친다", async () => {
-			const { transport, side } = await open("상태창");
-			const set = vi.spyOn(transport.commands, "storyVariablesSetV1");
-			await fireEvent.input(await side.findByRole("textbox", { name: "이름" }), { target: { value: "호감도" } });
-			await fireEvent.input(side.getByRole("textbox", { name: "값" }), { target: { value: "30" } });
-			await fireEvent.click(side.getByRole("button", { name: "변수 추가" }));
-			const field = await side.findByRole("textbox", { name: "호감도" });
-			expect(field).toHaveValue("30");
-			await fireEvent.change(field, { target: { value: "45" } });
-			await waitFor(() => expect(set.mock.calls.map(c => c[1])).toEqual([[{ key: "호감도", valueJson: "30" }], [{ key: "호감도", valueJson: "45" }]]));
-		});
-
-		it("변수가 언제 어떻게 바뀌었는지 보고, 누르면 그 메시지로 간다", async () => {
-			const { main, press, side } = await open("상태창", async c => {
-				for (const valueJson of ["30", "45"]) await c.storyVariablesSetV1("story-root", [{ key: "호감도", valueJson }], "scene", null, "1", "1");
-			});
-			await press("호감도의 변화");
-			const past = within(await side.findByRole("list", { name: "호감도의 변화" }));
-			expect((await past.findAllByRole("button")).map(b => b.querySelector("span")!.textContent)).toEqual(["30 → 45 (+15)", "– → 30"]);
-			await fireEvent.click(past.getAllByRole("button")[0]);
-			await waitFor(() => expect(main.getByText(/meet at the bookstore/).closest("[data-seq]")).toHaveClass("marked"));
+		it("오른쪽 사이드바에는 상태창 탭이 없고, 정규식 행과 편집 대화상자에는 상태창 변환 단추가 없다", async () => {
+			const { side, press } = await open("개요", c =>
+				c.libraryUpsertV1({
+					kind: "regex",
+					name: "전역 정규식",
+					scope: "global",
+					enabled: true,
+					sortOrder: 0,
+					dataJson: JSON.stringify([{ scriptName: "상태 치환", findRegex: "/\\[HP:(\\d+)\\]/g", replaceString: "$1", placement: [2] }]),
+				}),
+			);
+			expect(side.queryByRole("tab", { name: "상태창" })).toBeNull();
+			expect(side.queryByRole("button", { name: /상태창으로/ })).toBeNull();
+			expect(side.queryByRole("button", { name: "변수 상태창으로 바꾸기" })).toBeNull();
+			await press("상태 치환 편집");
+			const dlg = within(await screen.findByRole("dialog", { name: "정규식 편집" }));
+			expect(dlg.queryByRole("button", { name: /상태창/ })).toBeNull();
 		});
 
 		it("이야기마다 글자 크기와 글꼴을 다르게 둔다", async () => {

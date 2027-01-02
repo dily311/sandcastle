@@ -28,7 +28,7 @@ async fn pending_image_results_upgrade_from_v20_and_v21() {
         assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
         let db = test_db(dir.path());
         db.execute_write(move |tx| {
-            assert!(tx.prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=23")?.exists([id])?);
+            assert!(tx.prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=24")?.exists([id])?);
             let insert = "INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,story_id,
                 anchor_seq,anchor_event_uid,anchor_event_rev,anchor_at_ms,visibility_epoch,restore_generation,persona_id,
                 blob_sha256,mime_type,byte_len,seed,event_seq,result_json,error_code,dispatched_at,created_at,updated_at)
@@ -70,7 +70,7 @@ async fn memory_assistant_provenance_upgrade_from_v21_and_v22() {
         let db = test_db(dir.path());
         db.execute_write(move |tx| {
             assert!(tx
-                .prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=23")?
+                .prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=24")?
                 .exists([id])?);
             assert!(story_core::memory_provenance_installed(tx)?);
             tx.execute(
@@ -84,6 +84,68 @@ async fn memory_assistant_provenance_upgrade_from_v21_and_v22() {
             assert!(tx
                 .execute(
                     "INSERT INTO memory_provenance_seal VALUES('world_fact','bad','s','scene',5,1,0,'d','r','c',2,1,1)",
+                    [],
+                )
+                .is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+    }
+}
+
+#[tokio::test]
+async fn provider_api_keys_upgrade_from_v22_and_v23() {
+    for version in [22, 23] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = StoryDbActor::open_file(
+            dir.path().join("story.db"),
+            migrations().into_iter().take(version).collect(),
+        )
+        .unwrap();
+        let id = db
+            .execute_write(move |tx| {
+                assert!(!provider_core::api_keys_table_installed(tx).unwrap());
+                tx.execute_batch(
+                    "INSERT INTO provider_profiles(id,name,provider_kind,base_url,default_model,secret_ref,max_context_tokens,max_output_tokens,enabled,created_at,updated_at,secret_bound_target)
+                     VALUES('p-with-key','OpenAI','openai','https://api.openai.com/v1','gpt-4.1','ref-openai',128000,4096,1,100,200,'openai:https://api.openai.com/v1'),
+                           ('p-unbound','Claude','claude','','claude-sonnet-4-5','ref-unused',200000,4096,1,100,200,NULL),
+                           ('p-keyless','Gemini','gemini','','gemini-2.5-flash',NULL,200000,4096,1,100,200,NULL);",
+                )?;
+                Ok(tx.query_row(
+                    "SELECT database_id FROM story_meta WHERE schema_version=?",
+                    [version as i64],
+                    |r| r.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+        let db = test_db(dir.path());
+        db.execute_write(move |tx| {
+            assert!(tx
+                .prepare("SELECT 1 FROM story_meta WHERE database_id=? AND schema_version=24")?
+                .exists([id])?);
+            assert!(provider_core::api_keys_table_installed(tx).unwrap());
+            let (p1, r1) = provider_core::profile_metadata(tx, "p-with-key").unwrap();
+            assert!(p1.has_secret);
+            assert_eq!(r1.as_deref(), Some("ref-openai"));
+            assert_eq!(p1.api_keys.len(), 1);
+            assert_eq!(p1.active_key_id.as_deref(), Some("p-with-key"));
+            assert_eq!(p1.api_keys[0].label, "");
+            assert!(p1.api_keys[0].is_active);
+            assert_eq!(p1.api_keys[0].sort_order, 0);
+            assert_eq!((p1.api_keys[0].created_at_ms, p1.api_keys[0].updated_at_ms), (100, 200));
+
+            let (p2, _) = provider_core::profile_metadata(tx, "p-unbound").unwrap();
+            assert!(!p2.has_secret && p2.api_keys.is_empty() && p2.active_key_id.is_none());
+            let (p3, _) = provider_core::profile_metadata(tx, "p-keyless").unwrap();
+            assert!(!p3.has_secret && p3.api_keys.is_empty() && p3.active_key_id.is_none());
+
+            assert!(tx
+                .execute(
+                    "INSERT INTO provider_api_keys VALUES('dup','p-with-key','2','ref-2','openai:https://api.openai.com/v1',1,1,200,200)",
                     [],
                 )
                 .is_err());
