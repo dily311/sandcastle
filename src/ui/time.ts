@@ -1,5 +1,5 @@
 import { t } from "$/i18n/index.svelte";
-import { customDate, dateFormat } from "./dateFormat.svelte";
+import { customDate, dateFormat, luxonFormatParts } from "./dateFormat.svelte";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -28,10 +28,11 @@ export const moment = (at: number, language: string, format = dateFormat()) =>
 /** Preserve the original locale presentation unless a valid custom date is set. */
 export function displayDate(at: number | Date, language: string, options: Intl.DateTimeFormatOptions, format = dateFormat()): string {
 	const date = at instanceof Date ? at : new Date(at);
-	const custom = customDate(date, format);
+	const custom = customDate(date, format, language);
 	if (custom === null) return date.toLocaleString(language, options);
 	const { weekday, timeStyle, hour, minute, second } = options;
-	const clock = timeStyle || hour || minute || second ? date.toLocaleTimeString(language, { timeStyle, hour, minute, second }) : "";
-	const week = weekday ? date.toLocaleDateString(language, { weekday }) : "";
+	const { hasWeekday, hasTime } = luxonFormatParts(format);
+	const clock = !hasTime && (timeStyle || hour || minute || second) ? date.toLocaleTimeString(language, { timeStyle, hour, minute, second }) : "";
+	const week = !hasWeekday && weekday ? date.toLocaleDateString(language, { weekday }) : "";
 	return [custom, week, clock].filter(Boolean).join(" ");
 }

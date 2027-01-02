@@ -51,3 +51,28 @@ export function withLore(item: Item, index: number, lore: Lore | null): string {
 	if (lore && index >= list.length) next.push([crypto.randomUUID(), written({ uid: crypto.randomUUID(), order: 100 }, lore)]);
 	return JSON.stringify({ ...book, entries: Array.isArray(book.entries) || !isRaw(book.entries) ? next.map(e => e[1]) : Object.fromEntries(next) });
 }
+
+/** The book with its entries placed in `indices` order, updating descending prompt order to match. */
+export function reorderLore(item: Item, indices: readonly number[]): string {
+	const { book, ids, list } = read(item);
+	if (indices.length !== list.length) return item.dataJson;
+	const seen = new Set(indices);
+	if (seen.size !== list.length || indices.some(i => i < 0 || i >= list.length)) return item.dataJson;
+	const total = indices.length;
+	const reordered = indices.map((orig, pos) => {
+		const raw = list[orig];
+		const id = ids[orig];
+		const order = total - pos;
+		const updated: Raw = { ...raw, order };
+		if ("insertion_order" in raw) updated.insertion_order = order;
+		return [id, updated] as const;
+	});
+	if (Array.isArray(book.entries) || !isRaw(book.entries)) {
+		return JSON.stringify({ ...book, entries: reordered.map(e => e[1]) });
+	}
+	const hasIntegerKeys = reordered.some(([id]) => /^(0|[1-9]\d*)$/.test(id));
+	const entries = hasIntegerKeys
+		? Object.fromEntries(reordered.map(([id, raw], pos) => [String(pos), raw.uid === undefined ? { ...raw, uid: id } : raw]))
+		: Object.fromEntries(reordered);
+	return JSON.stringify({ ...book, entries });
+}

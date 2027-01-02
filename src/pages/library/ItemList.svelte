@@ -11,10 +11,12 @@
 	import { useApp } from "$/app/state.svelte";
 	import { freshBlock, FIRST_WORDS } from "$/app/side/presets";
 	import { scriptsOf } from "$/app/side/regexes";
-	import { t } from "$/i18n/index.svelte";
+	import { t, language } from "$/i18n/index.svelte";
+	import Badge from "$/ui/Badge.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import EmptyState from "$/ui/EmptyState.svelte";
+	import Icon from "$/ui/Icon.svelte";
 	import type { IconName } from "$/ui/icons";
 	import IconButton from "$/ui/IconButton.svelte";
 	import ListTools from "$/ui/ListTools.svelte";
@@ -23,6 +25,7 @@
 	import PickBar from "$/ui/PickBar.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
+	import { ago } from "$/ui/time";
 	import { bringWritings, documentOf, fileOf, scriptOf, writingFiles } from "./writings";
 	import ItemPage from "./ItemPage.svelte";
 
@@ -127,14 +130,38 @@
 			{/snippet}
 		</ListTools>
 		{#if shown.length}
-			<ul class={layout} class:sc-rows={layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
+			<ul class={lore ? "book-list" : layout} class:sc-rows={!lore && layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
 				{#each shown as i (i.id)}
-					<li class:off={!i.enabled} class:picked={picked?.has(i.id)} class:current={split && i.id === id}>
-						<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if (split || shape.now.words) && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
-						<small class="size">{sizeOf(i)}</small>
-						{#if !picked}<span class="ends">{#if kind !== "preset" && kind !== "document"}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
-						<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} /></span>{/if}
-					</li>
+					{#if lore}
+						{@const count = sizeOf(i)}
+						{@const selected = Boolean(picked?.has(i.id))}
+						<li class="book-row" class:off={!i.enabled} class:picked={selected} class:current={split && i.id === id}>
+							{#if picked}
+								<span class="book-check" class:checked={selected} aria-hidden="true">{selected ? "✓" : ""}</span>
+							{:else}
+								<span class="book-icon" aria-hidden="true"><Icon name="world" /></span>
+							{/if}
+							<button type="button" class="book-main" aria-pressed={picked ? selected : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}>
+								<b class="book-title">{i.name}</b>
+								<span class="book-badges"><Badge>{whose(i)}</Badge></span>
+							</button>
+							<span class="book-meta">{count ? `${count} · ` : ""}{ago(Number(i.updatedAtMs), language())}</span>
+							{#if !picked}
+								<span class="ends">
+									<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />
+									<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} />
+									<span class="book-chev" aria-hidden="true"><Icon name="forward" small /></span>
+								</span>
+							{/if}
+						</li>
+					{:else}
+						<li class:off={!i.enabled} class:picked={picked?.has(i.id)} class:current={split && i.id === id}>
+							<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if (split || shape.now.words) && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
+							<small class="size">{sizeOf(i)}</small>
+							{#if !picked}<span class="ends">{#if kind !== "preset" && kind !== "document"}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
+							<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} /></span>{/if}
+						</li>
+					{/if}
 				{/each}
 			</ul>
 		{:else}
@@ -311,5 +338,71 @@
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-8);
+	}
+	/* v1-style WorldInfo book list */
+	.book-list {
+		border: var(--stroke-thin) solid var(--color-line);
+		border-radius: var(--radius-card);
+		background-color: var(--color-card);
+		overflow: hidden;
+	}
+	.book-row {
+		gap: var(--space-12);
+		padding: var(--space-12) var(--space-16);
+	}
+	.book-row + .book-row {
+		border-top: var(--stroke-thin) solid var(--color-line);
+	}
+	.book-icon {
+		display: grid;
+		place-items: center;
+		width: var(--size-avatar-item);
+		height: var(--size-avatar-item);
+		flex: none;
+		border-radius: var(--radius-control);
+		background-color: var(--color-sunken);
+		color: var(--color-text-soft);
+	}
+	.book-check {
+		display: grid;
+		place-items: center;
+		width: var(--space-20);
+		height: var(--space-20);
+		flex: none;
+		border: var(--stroke-thick) solid var(--color-line-strong);
+		border-radius: var(--radius-small);
+		background-color: var(--color-card);
+		color: var(--color-on-accent);
+		font: var(--text-caption-strong);
+	}
+	.book-check.checked {
+		border-color: var(--color-accent);
+		background-color: var(--color-accent);
+	}
+	.book-main {
+		gap: var(--space-4);
+		padding: 0;
+	}
+	.book-title {
+		font: var(--text-body-strong);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.book-badges {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-4);
+	}
+	.book-meta {
+		flex: none;
+		color: var(--color-text-faint);
+		font: var(--text-caption);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.book-chev {
+		display: inline-flex;
+		color: var(--color-text-faint);
 	}
 </style>

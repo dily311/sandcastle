@@ -135,6 +135,21 @@ pub async fn font_import_v1(app: AppHandle, state: State<'_, AppState>, source_p
         .collect()
 }
 
+/// Downloads font files referenced by a Google Fonts CSS or specimen URL and installs them locally.
+#[tauri::command]
+#[specta::specta]
+pub async fn font_import_google_v1(app: AppHandle, state: State<'_, AppState>, url: String) -> Result<Vec<LibraryItemV1>, IpcErrorV1> {
+    let _ = app;
+    let url = required(url)?;
+    let store = ready(&state)?.operation().await;
+    packs_io::import_google_fonts(&store, &url)
+        .await
+        .map_err(|err| track(&state, err))?
+        .into_iter()
+        .map(super::phase3_commands::item)
+        .collect()
+}
+
 fn staging_root(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_cache_dir().ok()?.join(STAGING))
 }

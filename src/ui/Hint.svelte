@@ -1,18 +1,26 @@
 <script lang="ts">
-	import Popover from "./Popover.svelte";
+	import Icon from "./Icon.svelte";
+	import Tooltip from "./Tooltip.svelte";
 
-	/** A question mark that explains, for what does not need to be on screen all the time. */
+	/** A quiet question mark that explains on hover, without button chrome. */
 	let { label, text }: { label: string; text: string } = $props();
 </script>
 
-<Popover {label} icon="help" role="dialog" above>
-	{#snippet children()}<p>{text}</p>{/snippet}
-</Popover>
+<span class="hint">
+	<Tooltip plain {label}>
+		{#snippet trigger()}<Icon name="help" small />{/snippet}
+		{text}
+	</Tooltip>
+</span>
 
 <style>
-	p {
-		max-width: var(--width-tooltip);
-		padding: var(--space-8);
-		font: var(--text-body);
+	.hint {
+		display: inline-flex;
+		align-items: center;
+		color: var(--color-text-faint);
+	}
+	.hint:hover,
+	.hint:focus-within {
+		color: var(--color-text-soft);
 	}
 </style>

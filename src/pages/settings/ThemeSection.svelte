@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ColorModeV1 } from "$/lib/bindings";
 	import { dressed, shownMode, themes, wornId } from "$/app/appearance.svelte";
-	import { GALLERY } from "$/app/router.svelte";
+	import { FONTS, GALLERY } from "$/app/router.svelte";
 	import { useApp } from "$/app/state.svelte";
 	import { PICTURED } from "$/lib/design/themes";
 	import { t } from "$/i18n/index.svelte";
@@ -14,6 +14,7 @@
 	import ThemeSwatch from "$/ui/ThemeSwatch.svelte";
 	import DisguiseRows from "./DisguiseRows.svelte";
 	import FontsGroup from "./FontsGroup.svelte";
+	import FontsPage from "./FontsPage.svelte";
 	import Group from "./Group.svelte";
 	import MessageLookGroup from "./MessageLookGroup.svelte";
 	import Row from "./Row.svelte";
@@ -42,6 +43,8 @@
 	{#key editing.id}<ThemePage item={editing} />{/key}
 {:else if item === GALLERY}
 	<ThemesPage />
+{:else if item === FONTS}
+	<FontsPage />
 {:else}
 	<Section title={t("settings.theme")}>
 		{#if app.settings}
@@ -60,13 +63,15 @@
 						<Button onclick={() => app.router.go({ page: "settings", tab: "theme", item: GALLERY })}>{t("side.manage")}</Button>
 					</div>
 				</Row>
-				<DisguiseRows />
+				<Row label={t("theme.snippetsAllowed")} help={t("theme.snippetCount", { count: String(app.library.all("theme").reduce((n, item) => n + (themeOf(item).snippets?.length ?? 0), 0)) })}><Button aria-label={t("theme.snippetManage")} onclick={() => (managingSnippets = true)}>{t("side.manage")}</Button></Row>
+				{#if managingSnippets}<SnippetManager onclose={() => (managingSnippets = false)} />{/if}
 				{#if PICTURED.has(wornId(app.settings.theme))}<Row label={t("theme.picture")} help={t("theme.pictureHelp")}><Switch label={t("theme.picture")} checked={app.settings.themePicture} onchange={themePicture => app.change({ themePicture })} /></Row>{/if}
 				{#if app.frame.window}<Row label={t("settings.frame")} help={t("settings.frameHelp")}><Switch label={t("settings.frame")} checked={app.settings.windowFrame} onchange={windowFrame => app.change({ windowFrame })} /></Row>{/if}
 			</Group>
 			<Group>
-				<Row label={t("theme.snippetsAllowed")} help={t("theme.snippetCount", { count: String(app.library.all("theme").reduce((n, item) => n + (themeOf(item).snippets?.length ?? 0), 0)) })}><Button aria-label={t("theme.snippetManage")} onclick={() => (managingSnippets = true)}>{t("side.manage")}</Button></Row>
-				{#if managingSnippets}<SnippetManager onclose={() => (managingSnippets = false)} />{/if}
+				<DisguiseRows />
+			</Group>
+			<Group>
 				<Row label={t("external.show")} help={t("external.showHelp")}><Switch label={t("external.show")} checked={app.settings.externalMedia} onchange={externalMedia => app.change({ externalMedia })} /></Row>
 				<Row label={t("notices.place")} help={t("notices.placeHelp")}><Select label={t("notices.place")} value={app.settings.noticePlace} options={places.map(value => ({ value, label: t(`notices.place.${value}`) }))} onchange={place} /></Row>
 			</Group>

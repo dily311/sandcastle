@@ -73,9 +73,9 @@
 			}
 		} finally { reading = false; }
 	}
-	async function registerVibe() {
+	async function registerVibe(given?: File[]) {
 		if (registering) return;
-		const [file] = await pick("image/*", false);
+		const [file] = given ?? (await pick("image/*", false));
 		if (!file) return;
 		registering = true;
 		try {
@@ -102,7 +102,7 @@
 	<TextField label={t("providers.name")} bind:value={name} />
 	<TextField label={t("media.style")} rows={4} placeholder={t("media.stylePlaceholder")} bind:value={text} />
 	<TextField label={t("media.negative")} rows={2} bind:value={negative} />
-	<div class="examples">
+	<div class="examples dropzone" {@attach drop("image/*", add)}>
 		<h3>{t("styles.examples")}</h3>
 		<p>{t("styles.examplesHelp")}</p>
 		{#if pictures.length}
@@ -119,7 +119,7 @@
 	</div>
 	<Fold title={t("settings.advancedOf", { name: "NovelAI" })} open={Boolean(start.metadata?.length || start.vibePicture)}>
 		<div class="nai">
-			<div class="examples">
+			<div class="examples dropzone" {@attach drop(".png,.webp,image/png,image/webp", async files => { const [file] = files; if (!file || reading) return; reading = true; try { const result = await readNaiMetadata(file); metadataStatus = result.status; if (result.status === "found") { metadata = result.fields; await save(); } } finally { reading = false; } }, { one: true })}>
 				<h3>{t("styles.metadata")}</h3>
 				<p>{t("styles.metadataHelp")}</p>
 				{#if metadataStatus && metadataStatus !== "found"}<p role="status">{t("styles.metadata." + metadataStatus as "styles.metadata.missing" | "styles.metadata.unsupported" | "styles.metadata.invalid")}</p>{/if}
@@ -132,11 +132,11 @@
 				{/if}
 				<div class="tools"><Button disabled={reading} onclick={inspect}>{t(reading ? "people.importing" : "styles.readMetadata")}</Button>{#if metadata.length}<Button onclick={() => { metadata = []; metadataStatus = null; }}>{t("styles.clearMetadata")}</Button>{/if}</div>
 			</div>
-			<div class="examples">
+			<div class="examples dropzone" {@attach drop("image/*", registerVibe, { one: true })}>
 				<h3>{t("styles.vibe")}</h3>
 				<p>{t("styles.vibeHelp")}</p>
 				{#if vibePicture}<div class="vibe"><Picture sha256={vibePicture} thumbnail /></div>{/if}
-				<div class="tools"><Button disabled={registering} onclick={registerVibe}>{t(registering ? "people.importing" : vibePicture ? "styles.changeVibe" : "styles.registerVibe")}</Button>{#if vibePicture}<Button onclick={() => (vibePicture = null)}>{t("styles.removeVibe")}</Button>{/if}</div>
+				<div class="tools"><Button disabled={registering} onclick={() => registerVibe()}>{t(registering ? "people.importing" : vibePicture ? "styles.changeVibe" : "styles.registerVibe")}</Button>{#if vibePicture}<Button onclick={() => (vibePicture = null)}>{t("styles.removeVibe")}</Button>{/if}</div>
 			</div>
 		</div>
 	</Fold>
@@ -160,6 +160,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
+	}
+	.dropzone {
+		padding: var(--space-12);
+		border: var(--stroke-thin) dashed var(--color-line-strong);
+		border-radius: var(--radius-control);
 	}
 	h3 {
 		font: var(--text-body-strong);

@@ -158,6 +158,8 @@ export const commands = {
 	stickerPackImportV1: (input: StickerPackImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<StickerPackImportResultV1_Serialize>("sticker_pack_import_v1", { input }, options),
 	/**  Accepts ttf, otf, woff, and woff2. Returns one item per family. */
 	fontImportV1: (sourcePaths: string[], options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_v1", { sourcePaths }, options),
+	/**  Downloads font files referenced by a Google Fonts CSS or specimen URL and installs them locally. */
+	fontImportGoogleV1: (url: string, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("font_import_google_v1", { url }, options),
 	/**  Values and filled panels after `at_seq`, or now without it, as one room knows them. */
 	storyVariablesV1: (storyId: string, atSeq: string | null, channel: string | null, options?: InvokeOptions) => __TAURI_INVOKE<StoryVariablesV1_Serialize>("story_variables_v1", { storyId, atSeq, channel }, options),
 	/**  Every change in story order that one room may know, for graphs and "back to this message". */

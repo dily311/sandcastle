@@ -132,6 +132,7 @@ export const linkCommandTable = {
 	fileReadV1: { cmd: "file_read_v1", args: ["path", "offset"], policy: "chat" },
 	stickerPackImportV1: { cmd: "sticker_pack_import_v1", args: ["input"], policy: "manage" },
 	fontImportV1: { cmd: "font_import_v1", args: ["sourcePaths"], policy: "manage" },
+	fontImportGoogleV1: { cmd: "font_import_google_v1", args: ["url"], policy: "manage" },
 	storyVariablesV1: { cmd: "story_variables_v1", args: ["storyId", "atSeq", "channel"], policy: "chat" },
 	storyVariableHistoryV1: { cmd: "story_variable_history_v1", args: ["storyId", "channel"], policy: "chat" },
 	statusPanelPreviewV1: { cmd: "status_panel_preview_v1", args: ["dataJson", "characterName", "userName"], policy: "chat" },

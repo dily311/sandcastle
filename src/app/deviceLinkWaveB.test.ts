@@ -137,12 +137,12 @@ describe("원격 설정 변경은 호스트가 허락한 칸만 보낸다 (P1-7)
 		const app = createApp(transport);
 		await app.load();
 		const set = vi.spyOn(base.commands, "appSettingsSetV1");
-		await app.change({ dateFormat: "YYYY-MM-DD" });
+		await app.change({ dateFormat: "yyyy-MM-dd" });
 		expect(set).not.toHaveBeenCalled();
 		app.destroy();
 		const reopened = createApp(transport);
 		await reopened.load();
-		expect(reopened.settings?.dateFormat).toBe("YYYY-MM-DD");
+		expect(reopened.settings?.dateFormat).toBe("yyyy-MM-dd");
 		await reopened.change({ dateFormat: "" });
 		reopened.destroy();
 	});

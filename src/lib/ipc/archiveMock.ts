@@ -4,7 +4,7 @@ import type { CardNodeV1, LibraryItemV1_Serialize, LibraryKindV1, StoryVariableV
 // Tags are drawn by the backend. The mock shows every text as Markdown.
 const markdown = (text: string): CardNodeV1[] => [{ kind: "markdown", text, props: {}, children: [] }];
 
-type ArchiveCommands = Pick<typeof commands, "tavernPreviewArchiveV1" | "tavernImportArchiveCheckedV1" | "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileSaveWrittenV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "statusPanelPreviewV1" | "regexDetectStatusPanelsV1" | "regexAnalyzeStatusPanelV1" | "regexConvertToStatusPanelV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "htmlScriptViewV1" | "tokensCountV1">;
+type ArchiveCommands = Pick<typeof commands, "tavernPreviewArchiveV1" | "tavernImportArchiveCheckedV1" | "tavernImportArchiveV1" | "tavernExportArchiveV1" | "assetsImportZipV1" | "fileStageV1" | "fileOutV1" | "fileSaveWrittenV1" | "fileReadV1" | "stickerPackImportV1" | "fontImportV1" | "fontImportGoogleV1" | "storyVariablesV1" | "storyVariableHistoryV1" | "storyVariablesSetV1" | "statusPanelPreviewV1" | "regexDetectStatusPanelsV1" | "regexAnalyzeStatusPanelV1" | "regexConvertToStatusPanelV1" | "storyCardsRenderV1" | "storyRenderEntriesV1" | "storyCardsListV1" | "storyCardPreviewV1" | "htmlViewV1" | "htmlScriptViewV1" | "tokensCountV1">;
 
 const counts = (characters: number): TavernArchiveCountsV1 => ({
 	characters,
@@ -76,6 +76,12 @@ export function createArchiveMockHandlers(requireStoryReady: () => void, metaOf:
 		fontImportV1: async () => {
 			requireStoryReady();
 			return [item("font", "Mock Sans", { faces: [] })];
+		},
+		fontImportGoogleV1: async url => {
+			requireStoryReady();
+			const match = /[?&]family=([^:&]+)|\/specimen\/([^/?#]+)/i.exec(url);
+			const family = match ? decodeURIComponent((match[1] || match[2]).replace(/\+/g, " ")) : "Google Font";
+			return [item("font", family, { faces: [] })];
 		},
 		storyVariablesV1: async storyId => {
 			requireStoryReady();

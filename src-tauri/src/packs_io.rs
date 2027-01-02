@@ -10,6 +10,8 @@ use tavern as t;
 use crate::{ipc::*, story_store::StoryStore};
 
 const MAX_FILES: usize = 200;
+const MAX_GOOGLE_CSS_BYTES: usize = 512 * 1024;
+const MAX_GOOGLE_FACES: usize = 24;
 
 fn read(path: &Path) -> s::Result<Vec<u8>> {
     use std::io::Read;
@@ -128,7 +130,6 @@ pub fn import_fonts(store: &StoryStore, paths: Vec<String>) -> s::Result<Vec<s::
         return Err(s::INVALID);
     }
     // Every file is checked before anything is stored.
-    let mut families: Vec<(String, Vec<t::FontFace>)> = vec![];
     let mut files = vec![];
     for path in paths.iter().map(Path::new) {
         let bytes = read(path)?;
@@ -136,6 +137,11 @@ pub fn import_fonts(store: &StoryStore, paths: Vec<String>) -> s::Result<Vec<s::
         let info = t::font_info(&bytes, stem(path));
         files.push((bytes, format, info));
     }
+    store_font_files(store, files)
+}
+
+fn store_font_files(store: &StoryStore, files: Vec<(Vec<u8>, t::FontFormat, t::FontInfo)>) -> s::Result<Vec<s::LibraryItem>> {
+    let mut families: Vec<(String, Vec<t::FontFace>)> = vec![];
     let mut blobs = vec![];
     for (bytes, format, info) in files {
         let blob = Blob::stage(&store.data_dir, format.mime(), &bytes)?;
@@ -182,6 +188,201 @@ pub fn import_fonts(store: &StoryStore, paths: Vec<String>) -> s::Result<Vec<s::
     }))
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct GoogleFaceSpec {
+    family: String,
+    weight: u16,
+    italic: bool,
+    url: String,
+}
+
+fn extract_google_url(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if let Some(pos) = trimmed.find("https://fonts.googleapis.com/") {
+        let rest = &trimmed[pos..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+            .unwrap_or(rest.len());
+        return &rest[..end];
+    }
+    if let Some(pos) = trimmed.find("https://fonts.google.com/") {
+        let rest = &trimmed[pos..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+            .unwrap_or(rest.len());
+        return &rest[..end];
+    }
+    trimmed
+}
+
+fn normalize_google_fonts_urls(raw: &str) -> s::Result<Vec<String>> {
+    let candidate = extract_google_url(raw).replace("&amp;", "&");
+    let parsed = reqwest::Url::parse(&candidate).map_err(|_| Domain("FONT_UNSUPPORTED"))?;
+    if parsed.scheme() != "https" || parsed.port().is_some() || !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(Domain("FONT_UNSUPPORTED"));
+    }
+    match parsed.host_str() {
+        Some("fonts.googleapis.com") => {
+            if !matches!(parsed.path(), "/css2" | "/css") {
+                return Err(Domain("FONT_UNSUPPORTED"));
+            }
+            if !parsed.query_pairs().any(|(k, v)| k == "family" && !v.trim().is_empty()) {
+                return Err(Domain("FONT_UNSUPPORTED"));
+            }
+            Ok(vec![parsed.to_string()])
+        }
+        Some("fonts.google.com") => {
+            let mut segments = parsed.path_segments().ok_or(Domain("FONT_UNSUPPORTED"))?;
+            let first = segments.next().unwrap_or_default();
+            let raw_name = match first {
+                "specimen" => segments.next(),
+                "noto" if segments.next() == Some("specimen") => segments.next(),
+                _ => None,
+            }
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or(Domain("FONT_UNSUPPORTED"))?;
+            let mut with_weights = reqwest::Url::parse("https://fonts.googleapis.com/css2").map_err(|_| s::INVALID)?;
+            with_weights
+                .query_pairs_mut()
+                .append_pair("family", &format!("{}:wght@400;500;700", raw_name.replace('+', " ")))
+                .append_pair("display", "swap");
+            let mut plain = reqwest::Url::parse("https://fonts.googleapis.com/css2").map_err(|_| s::INVALID)?;
+            plain
+                .query_pairs_mut()
+                .append_pair("family", &raw_name.replace('+', " "))
+                .append_pair("display", "swap");
+            Ok(vec![with_weights.to_string(), plain.to_string()])
+        }
+        _ => Err(Domain("FONT_UNSUPPORTED")),
+    }
+}
+
+fn parse_google_font_css(css: &str) -> Vec<GoogleFaceSpec> {
+    let mut specs: Vec<GoogleFaceSpec> = vec![];
+    let mut rest = css;
+    while let Some(at) = rest.find("@font-face") {
+        rest = &rest[at + "@font-face".len()..];
+        let Some(open) = rest.find('{') else { break };
+        rest = &rest[open + 1..];
+        let Some(close) = rest.find('}') else { break };
+        let body = &rest[..close];
+        rest = &rest[close + 1..];
+
+        let mut family = String::new();
+        let mut weight: u16 = 400;
+        let mut italic = false;
+        let mut url = String::new();
+
+        for decl in body.split(';') {
+            let Some((prop, val)) = decl.split_once(':') else { continue };
+            let key = prop.trim().to_ascii_lowercase();
+            let val = val.trim();
+            match key.as_str() {
+                "font-family" => {
+                    family = val.trim_matches(|c| matches!(c, '\'' | '"')).trim().to_owned();
+                }
+                "font-style" => {
+                    italic = val.eq_ignore_ascii_case("italic");
+                }
+                "font-weight" => {
+                    if let Some(w) = val.split_whitespace().next().and_then(|s| s.parse::<u16>().ok()) {
+                        weight = w.clamp(100, 1000);
+                    }
+                }
+                "src" => {
+                    if let Some(u_start) = val.find("url(") {
+                        let after = &val[u_start + 4..];
+                        if let Some(u_end) = after.find(')') {
+                            let raw_u = after[..u_end].trim().trim_matches(|c| matches!(c, '\'' | '"'));
+                            if let Ok(parsed) = reqwest::Url::parse(raw_u) {
+                                if parsed.scheme() == "https" && parsed.host_str() == Some("fonts.gstatic.com") && parsed.port().is_none() {
+                                    url = parsed.to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if family.is_empty() || url.is_empty() {
+            continue;
+        }
+        if specs.iter().any(|s| s.family == family && s.weight == weight && s.italic == italic) {
+            continue;
+        }
+        specs.push(GoogleFaceSpec { family, weight, italic, url });
+        if specs.len() >= MAX_GOOGLE_FACES {
+            break;
+        }
+    }
+    specs
+}
+
+async fn read_bounded(mut resp: reqwest::Response, limit: usize) -> s::Result<Vec<u8>> {
+    if let Some(len) = resp.content_length() {
+        if len > limit as u64 {
+            return Err(Domain("BLOB_TOO_LARGE"));
+        }
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|_| Domain("FONT_DOWNLOAD_FAILED"))? {
+        if bytes.len().saturating_add(chunk.len()) > limit {
+            return Err(Domain("BLOB_TOO_LARGE"));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Downloads Google Fonts font files referenced by a Google Fonts CSS or specimen URL and saves them as local font items.
+pub async fn import_google_fonts(store: &StoryStore, raw_url: &str) -> s::Result<Vec<s::LibraryItem>> {
+    let candidates = normalize_google_fonts_urls(raw_url)?;
+    let client = reqwest::Client::builder()
+        // Non-WOFF2-subsetting UA makes Google Fonts serve one full TTF per weight/style (full CJK/Korean coverage).
+        .user_agent("Sandcastle/3.0")
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|_| Domain("FONT_DOWNLOAD_FAILED"))?;
+
+    let mut css = None;
+    for candidate in candidates {
+        let resp = client.get(&candidate).send().await.map_err(|_| Domain("FONT_DOWNLOAD_FAILED"))?;
+        if resp.status().is_success() {
+            let bytes = read_bounded(resp, MAX_GOOGLE_CSS_BYTES).await?;
+            css = Some(String::from_utf8(bytes).map_err(|_| Domain("FONT_UNSUPPORTED"))?);
+            break;
+        }
+    }
+    let css = css.ok_or(Domain("FONT_DOWNLOAD_FAILED"))?;
+    let specs = parse_google_font_css(&css);
+    if specs.is_empty() {
+        return Err(Domain("FONT_UNSUPPORTED"));
+    }
+
+    let mut downloaded = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let resp = client.get(&spec.url).send().await.map_err(|_| Domain("FONT_DOWNLOAD_FAILED"))?;
+        if !resp.status().is_success() {
+            return Err(Domain("FONT_DOWNLOAD_FAILED"));
+        }
+        let bytes = read_bounded(resp, t::MAX_ARCHIVE_ENTRY_BYTES as usize).await?;
+        let format = t::FontFormat::detect(&bytes).ok_or(Domain("FONT_UNSUPPORTED"))?;
+        let mut info = t::font_info(&bytes, &spec.family);
+        info.family = Some(spec.family);
+        info.weight = spec.weight;
+        info.italic = spec.italic;
+        downloaded.push((bytes, format, info));
+    }
+
+    let store = store.clone();
+    tokio::task::spawn_blocking(move || store_font_files(&store, downloaded))
+        .await
+        .map_err(|_| Domain("FONT_DOWNLOAD_FAILED"))?
+}
+
 /// `Pack/label — meaning` for every sticker the model may send.
 pub fn sticker_lines(packs: &[(String, t::StickerPack)]) -> Vec<String> {
     packs
@@ -218,6 +419,64 @@ mod tests {
             character_id: None,
             source_paths,
         }
+    }
+
+    #[test]
+    fn google_fonts_url_normalization_and_css_parsing_allow_only_google_hosts() {
+        let css2 = normalize_google_fonts_urls("https://fonts.googleapis.com/css2?family=Gowun+Batang&display=swap").unwrap();
+        assert_eq!(css2, vec!["https://fonts.googleapis.com/css2?family=Gowun+Batang&display=swap"]);
+
+        let tag =
+            normalize_google_fonts_urls(r#"<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR&amp;display=swap" rel="stylesheet">"#).unwrap();
+        assert_eq!(tag, vec!["https://fonts.googleapis.com/css2?family=Noto+Serif+KR&display=swap"]);
+
+        let specimen = normalize_google_fonts_urls("https://fonts.google.com/specimen/Noto+Serif+KR").unwrap();
+        assert_eq!(specimen.len(), 2);
+        assert!(specimen[0].starts_with("https://fonts.googleapis.com/css2?family=Noto+Serif+KR"));
+
+        assert!(normalize_google_fonts_urls("http://fonts.googleapis.com/css2?family=Inter").is_err());
+        assert!(normalize_google_fonts_urls("https://example.com/css2?family=Inter").is_err());
+        assert!(normalize_google_fonts_urls("https://127.0.0.1/css2?family=Inter").is_err());
+
+        let parsed = parse_google_font_css(
+            r#"
+            @font-face {
+              font-family: 'Gowun Batang';
+              font-style: normal;
+              font-weight: 400;
+              src: url(https://fonts.gstatic.com/s/gowunbatang/v7/regular.ttf) format('truetype');
+            }
+            @font-face {
+              font-family: 'Evil';
+              font-style: normal;
+              font-weight: 400;
+              src: url(https://evil.example/font.ttf) format('truetype');
+            }
+            @font-face {
+              font-family: 'Gowun Batang';
+              font-style: italic;
+              font-weight: 700;
+              src: url(https://fonts.gstatic.com/s/gowunbatang/v7/bold-italic.ttf) format('truetype');
+            }
+            "#,
+        );
+        assert_eq!(
+            parsed,
+            vec![
+                GoogleFaceSpec {
+                    family: "Gowun Batang".into(),
+                    weight: 400,
+                    italic: false,
+                    url: "https://fonts.gstatic.com/s/gowunbatang/v7/regular.ttf".into(),
+                },
+                GoogleFaceSpec {
+                    family: "Gowun Batang".into(),
+                    weight: 700,
+                    italic: true,
+                    url: "https://fonts.gstatic.com/s/gowunbatang/v7/bold-italic.ttf".into(),
+                },
+            ]
+        );
     }
 
     #[tokio::test]

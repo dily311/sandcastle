@@ -12,7 +12,7 @@
 </details>
 
 <style>
-	details {
+	details:not(:first-child) {
 		border-top: var(--stroke-thin) solid var(--color-line);
 	}
 	summary {

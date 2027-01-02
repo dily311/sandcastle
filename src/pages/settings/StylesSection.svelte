@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { drop } from "$/app/drop";
+	import { readNaiMetadata } from "$/app/naiMetadata";
 	import { styleData, styleOf, wornStyle } from "$/app/imageStyles";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
@@ -20,19 +22,42 @@
 	const worn = $derived(media && wornStyle(styles, media));
 	const editing = $derived(styles.find(s => s.id === item));
 	const open = (id: string) => app.router.go({ page: "settings", tab: "styles", item: id });
+	let busy = $state(false);
 	/** Words that were typed before there was a list become the first one of it. */
 	async function create() {
 		const loose = media && !worn ? { text: media.imageStyle, negative: media.imageNegative } : { text: "", negative: "" };
 		const made = await library.add("document", t("styles.new"), styleData({ ...loose, pictures: [] }));
 		if (made) open(made.id);
 	}
+	async function createFromFiles(files: File[]) {
+		if (!files.length || busy) return;
+		busy = true;
+		try {
+			const pictures: string[] = [];
+			for (const file of files) {
+				const sha = await app.savePicture(file);
+				if (sha && !pictures.includes(sha)) pictures.push(sha);
+			}
+			const first = files[0];
+			const meta = first && /\.(png|webp)$/i.test(first.name) ? await readNaiMetadata(first).catch(() => null) : null;
+			const title = first?.name.replace(/\.[^.]+$/, "").trim() || t("styles.new");
+			const made = await library.add(
+				"document",
+				title,
+				styleData({ text: "", negative: "", pictures, metadata: meta?.status === "found" ? meta.fields : [] }),
+			);
+			if (made) open(made.id);
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 {#if editing}
 	{#key editing.id}<StylePage item={editing} worn={worn?.id === editing.id} />{/key}
 {:else}
-	<Section title={t("settings.styles")}>
-		{#snippet actions()}<Button onclick={create}><Icon name="plus" small />{t("styles.new")}</Button>{/snippet}
+	<Section title={t("settings.styles")} drop={drop("image/*", createFromFiles, { over: "[data-region=main]" })}>
+		{#snippet actions()}<Button disabled={busy} onclick={create}><Icon name="plus" small />{t(busy ? "people.importing" : "styles.new")}</Button>{/snippet}
 		{#if styles.length}
 			<ul aria-label={t("settings.styles")}>
 				{#each styles as style (style.id)}

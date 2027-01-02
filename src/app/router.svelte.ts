@@ -15,6 +15,8 @@ export type Side = "left" | "right";
 export const insideOf: Partial<Record<SettingsTab, SettingsTab>> = { status: "chat", quick: "chat", regex: "chat", cards: "chat", styles: "chat", stickers: "phone" };
 /** Where the themes are managed, below the section that wears one. */
 export const GALLERY = "gallery";
+/** Where custom and Google Fonts are managed, below the theme section. */
+export const FONTS = "fonts";
 /** What was deleted, below the section about data. */
 export const TRASH = "trash";
 /** The part about memory of the section about chats. */
@@ -25,7 +27,7 @@ export const partsOf = [MEMORY];
 export function parentOf(route: Route): Route | null {
 	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
 	if (route.page !== "settings" || !route.tab) return null;
-	if (route.tab === "theme" && route.item && route.item !== GALLERY) return { page: "settings", tab: "theme", item: GALLERY };
+	if (route.tab === "theme" && route.item && route.item !== GALLERY && route.item !== FONTS) return { page: "settings", tab: "theme", item: GALLERY };
 	return route.item && !partsOf.includes(route.item) ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };
 }
 

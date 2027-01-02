@@ -47,13 +47,6 @@
 	.depth span {
 		display: flex;
 		align-items: center;
-	}
-	.depth :global(button[aria-haspopup]) {
-		width: 1.5rem;
-		height: var(--height-control-small);
-	}
-	.depth :global(button[aria-haspopup] .icon) {
-		width: 0.875rem;
-		height: 0.875rem;
+		gap: var(--space-4);
 	}
 </style>

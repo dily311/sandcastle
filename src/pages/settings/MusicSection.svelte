@@ -48,6 +48,7 @@
 			<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeHelp")}><Switch label={t("settings.music.youtube")} checked={music.allowYoutubeEmbed} onchange={allowYoutubeEmbed => set({ allowYoutubeEmbed })} /></Row>
 		{/if}
 	</Group>
+	{#if !browser}<Group><MusicFolders /></Group>{/if}
 	<Group>
 		<Row label={t("music.view.tracks")}><Button aria-label={t("settings.manageOf", { name: t("music.view.tracks") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "tracks" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>
 		<Row label={t("music.view.playlists")}><Button aria-label={t("settings.manageOf", { name: t("music.view.playlists") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "playlists" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>

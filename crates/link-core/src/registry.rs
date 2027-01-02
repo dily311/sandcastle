@@ -135,6 +135,7 @@ macro_rules! link_commands {
             file_read_v1: Chat special(app, path, offset) None,
             sticker_pack_import_v1: Manage call(app, state, input) None,
             font_import_v1: Manage call(app, state, sourcePaths) None,
+            font_import_google_v1: Manage call(app, state, url) None,
             story_variables_v1: Chat call(state, storyId, atSeq, channel) None,
             story_variable_history_v1: Chat call(state, storyId, channel) None,
             status_panel_preview_v1: Chat sync(dataJson, characterName, userName) None,

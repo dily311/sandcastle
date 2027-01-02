@@ -38,7 +38,12 @@
 		browsing = true;
 		try {
 			const selected = await commands.syncPickFolderV1();
-			if (selected !== null && target === "folder") folder = selected;
+			if (selected !== null && target === "folder") {
+				const prev = folder;
+				folder = selected;
+				const ok = await configure("folder", { folderPath: selected });
+				if (!ok && !switching) folder = prev;
+			}
 		} catch (error) {
 			showError(t("error.load"), error);
 		} finally {
@@ -104,12 +109,13 @@
 			lanBusy = false;
 		}
 	}
-	type More = { passphrase?: string; clearDriveToken?: boolean; lanPeerId?: string; lanTargetKey?: string };
+	type More = { passphrase?: string; clearDriveToken?: boolean; lanPeerId?: string; lanTargetKey?: string; folderPath?: string | null };
 	/** A place locked with another passphrase than this one's: it is switched to together with its own. */
 	let switching = $state.raw<{ kind: Target; more: More } | null>(null);
 	async function configure(targetKind: Target, more: More = {}) {
+		const folderPath = more.folderPath !== undefined ? more.folderPath : (path || null);
 		try {
-			status = await commands.syncConfigureV1({ targetKind, folderPath: path || null, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
+			status = await commands.syncConfigureV1({ targetKind, folderPath, driveClientId: clientId.trim() || null, driveAccountHint: status?.driveAccountHint, ...more });
 			passphrase = "";
 			picked = null;
 			switching = null;
@@ -126,7 +132,7 @@
 	/** Whether saving this would point sync at another place than the one in use, not only another kind. */
 	function moves(kind: Target, more: More) {
 		if (!status || kind !== status.targetKind) return true;
-		if (kind === "folder") return (path || null) !== status.folderPath;
+		if (kind === "folder") return (more.folderPath !== undefined ? more.folderPath : (path || null)) !== status.folderPath;
 		if (kind === "google_drive") return (clientId.trim() || null) !== status.driveClientId;
 		if (kind === "lan_peer") return (more.lanPeerId ?? status.lanPeerId) !== status.lanPeerId || (more.lanTargetKey ?? status.lanTargetKey) !== status.lanTargetKey;
 		return false;
@@ -140,10 +146,10 @@
 		locking = false;
 		switching = null;
 	}
-	/** A folder requires an explicit save; other targets can be selected when ready. */
+	/** Targets save immediately when they already have what they need. */
 	function pick(kind: Target) {
 		picked = kind;
-		if (kind === "none" || (kind === "google_drive" && clientId.trim()) || (kind === "lan_peer" && status?.lanPeerId && status.lanTargetKey)) void configure(kind);
+		if (kind === "none" || (kind === "folder" && whole) || (kind === "google_drive" && clientId.trim()) || (kind === "lan_peer" && status?.lanPeerId && status.lanTargetKey)) void configure(kind);
 	}
 	async function sync(allowInitializeRemote = false) {
 		asking = false;
@@ -185,12 +191,11 @@
 			<Row label={t("sync.where")}><Select label={t("sync.where")} value={target} options={(["none", "folder", "google_drive", "lan_peer"] as const).map(value => ({ value, label: t(`sync.${value}`) }))} onchange={pick} /></Row>
 			{#if target === "folder"}
 				<div class="field">
-					<TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} bind:value={folder} />
-					<div class="actions">
-						{#if canBrowse}<Button disabled={browsing} onclick={browseFolder}>{t("music.pickFolder")}</Button>{/if}
-						<Button disabled={!whole || saved || browsing} onclick={() => configure("folder")}>{t("common.save")}</Button>
+					<div class="folder-pick">
+						<TextField label={t("sync.folderPath")} placeholder={"D:\\Sync\\Sandcastle"} value={folder} readonly />
+						<Button disabled={browsing || !canBrowse} onclick={browseFolder}>{t("music.pickFolder")}</Button>
 					</div>
-					{#if !whole}<p class={path ? "wrong" : undefined} role="status">{t(path ? "sync.folderWhole" : "sync.folderNeeded")}</p>{/if}
+					{#if !whole}<p role="status">{t("sync.folderNeeded")}</p>{/if}
 					<p>{t("sync.folderHelp")}</p>
 				</div>
 			{:else if target === "google_drive"}
@@ -285,14 +290,20 @@
 		flex-direction: column;
 		gap: var(--space-12);
 	}
-	.wrong {
-		color: var(--color-danger-text);
-	}
 	.field {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-8);
 		padding: var(--space-12) 0;
+	}
+	.folder-pick {
+		display: flex;
+		align-items: flex-end;
+		gap: var(--space-8);
+	}
+	.folder-pick > :global(label) {
+		flex: 1;
+		min-width: 0;
 	}
 	a {
 		text-decoration: underline;

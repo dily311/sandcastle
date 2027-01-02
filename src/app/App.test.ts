@@ -3219,32 +3219,33 @@ describe("앱 뼈대", () => {
 			expect(await screen.findByRole("button", { name: "암호 변경" })).toBeInTheDocument();
 		});
 
-		it("동기화 위치는 필요한 값을 적은 뒤에만 저장하고, 그 전에는 오류를 내지 않는다", async () => {
-			const { transport } = await open("#/settings/sync", ({ commands }) => {
-				vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "none", folderPath: null, driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 });
-			});
-			const configure = vi.spyOn(transport.commands, "syncConfigureV1");
-			const where = await screen.findByRole("combobox", { name: "동기화 위치" });
-			await fireEvent.change(where, { target: { value: "google_drive" } });
-			expect(await screen.findByRole("textbox", { name: "클라이언트 ID" })).toBeInTheDocument();
-			await fireEvent.change(where, { target: { value: "folder" } });
-			const path = await screen.findByRole("textbox", { name: "폴더 경로" });
-			expect(screen.getByText("폴더를 선택하거나 경로를 입력한 뒤 저장하세요.")).toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: /^암호/ })).toBeNull();
-			await fireEvent.input(path, { target: { value: "Sync" } });
-			await fireEvent.change(path);
-			expect(screen.getByText(/전체 경로를 입력해 주세요/)).toBeInTheDocument();
-			expect(configure).not.toHaveBeenCalled();
-			expect(screen.queryByRole("alert")).toBeNull();
-			await fireEvent.input(path, { target: { value: '"D:\\Sync"' } });
-			await fireEvent.change(path);
-			expect(configure).not.toHaveBeenCalled();
-			await fireEvent.click(screen.getByRole("button", { name: "저장" }));
-			await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:\\Sync" })));
-			expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
+		it("동기화 위치는 필요한 값을 적은 뒤에만 저장하고, 폴더는 선택으로만 바꾼다", async () => {
+			const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
+			try {
+				const { transport } = await open("#/settings/sync", ({ commands }) => {
+					vi.spyOn(commands, "syncGetStatusV1").mockResolvedValue({ deviceId: "d", targetKind: "none", folderPath: null, driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 });
+				});
+				const configure = vi.spyOn(transport.commands, "syncConfigureV1");
+				vi.spyOn(transport.commands, "syncPickFolderV1").mockResolvedValueOnce("D:\\Sync");
+				const where = await screen.findByRole("combobox", { name: "동기화 위치" });
+				await fireEvent.change(where, { target: { value: "google_drive" } });
+				expect(await screen.findByRole("textbox", { name: "클라이언트 ID" })).toBeInTheDocument();
+				await fireEvent.change(where, { target: { value: "folder" } });
+				const path = await screen.findByRole("textbox", { name: "폴더 경로" });
+				expect(path).toHaveAttribute("readonly");
+				expect(screen.getByText("폴더 선택을 눌러 동기화할 폴더를 지정하세요.")).toBeInTheDocument();
+				expect(screen.queryByRole("button", { name: "저장" })).toBeNull();
+				expect(screen.queryByRole("button", { name: /^암호/ })).toBeNull();
+				expect(configure).not.toHaveBeenCalled();
+				await fireEvent.click(screen.getByRole("button", { name: "폴더 선택" }));
+				await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:\\Sync" })));
+				expect(await screen.findByRole("button", { name: /^암호/ })).toBeInTheDocument();
+			} finally {
+				agent.mockRestore();
+			}
 		});
 
-		it("Windows 동기화 폴더 선택은 취소해도 그대로이며 저장 전에는 설정을 바꾸지 않는다", async () => {
+		it("Windows 동기화 폴더 선택은 취소해도 그대로이며, 선택하면 바로 자동 저장된다", async () => {
 			const agent = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Windows");
 			try {
 				const status = { deviceId: "d", targetKind: "folder" as const, folderPath: "D:/Old", driveClientId: null, driveAccountHint: null, hasPassphrase: false, hasDriveToken: false, keyFingerprint: null, lastSyncAtMs: null, lastSyncStatus: "never", lastSyncError: null, localBlobCount: 0, unresolvedConflictCount: 0 };
@@ -3254,17 +3255,16 @@ describe("앱 뼈대", () => {
 				const configure = vi.spyOn(transport.commands, "syncConfigureV1").mockResolvedValue({ ...status, folderPath: "D:/New" });
 				const pick = vi.spyOn(transport.commands, "syncPickFolderV1").mockResolvedValueOnce(null).mockResolvedValueOnce("D:/New");
 				const field = await screen.findByRole("textbox", { name: "폴더 경로" });
+				expect(field).toHaveAttribute("readonly");
 				const browse = screen.getByRole("button", { name: "폴더 선택" });
 				await fireEvent.click(browse);
 				await waitFor(() => expect(browse).toBeEnabled());
 				expect(field).toHaveValue("D:/Old");
 				expect(configure).not.toHaveBeenCalled();
 				await fireEvent.click(browse);
-				await waitFor(() => expect(field).toHaveValue("D:/New"));
-				expect(pick).toHaveBeenCalledTimes(2);
-				expect(configure).not.toHaveBeenCalled();
-				await fireEvent.click(screen.getByRole("button", { name: "저장" }));
 				await waitFor(() => expect(configure).toHaveBeenCalledWith(expect.objectContaining({ targetKind: "folder", folderPath: "D:/New" })));
+				expect(field).toHaveValue("D:/New");
+				expect(pick).toHaveBeenCalledTimes(2);
 			} finally {
 				agent.mockRestore();
 			}
@@ -3448,18 +3448,18 @@ describe("앱 뼈대", () => {
 			await fireEvent.input(keys, { target: { value: "종, " + pattern } });
 			expect(ask.queryByRole("status")).toBeNull();
 			await fireEvent.input(ask.getByRole("textbox", { name: "내용" }), { target: { value: "비가 오면 종이 두 번 울린다." } });
-			await fireEvent.click(ask.getByRole("button", { name: "저장" }));
-			const row = await ask.findByRole("button", { name: /^종 / });
-			expect(row).toHaveAttribute("aria-expanded", "false");
+			await fireEvent.click(ask.getByRole("button", { name: /^종/ }));
 			await waitFor(async () => {
 				const book = (await items("lorebook")).find(i => i.dataJson.includes("종이 두 번"));
 				expect(JSON.parse(book!.dataJson).entries[0]).toMatchObject({ keys: ["종", pattern], content: "비가 오면 종이 두 번 울린다." });
 			});
+			const row = await ask.findByRole("button", { name: /^종 /, expanded: false });
+			expect(row).toHaveAttribute("aria-expanded", "false");
 			await fireEvent.click(row);
 			expect(row).toHaveAttribute("aria-expanded", "true");
 			expect(ask.getByRole("textbox", { name: "키워드" })).toHaveValue("종, " + pattern);
 			expect(ask.getByRole("textbox", { name: "내용" })).toHaveValue("비가 오면 종이 두 번 울린다.");
-			await fireEvent.click(ask.getByRole("button", { name: "취소" }));
+			await fireEvent.click(row);
 			expect(row).toHaveAttribute("aria-expanded", "false");
 			location.hash = "#/world";
 			expect(await main.findByRole("list", { name: "월드인포" })).toBeInTheDocument();

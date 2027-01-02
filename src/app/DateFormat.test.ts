@@ -13,15 +13,17 @@ it("날짜 형식을 미리 보고 적용하며 잘못된 형식을 저장하지
 	const input = await screen.findByRole("textbox", { name: "날짜 형식" });
 	const apply = screen.getByRole("button", { name: "적용" });
 	expect(apply).toBeDisabled();
-	await fireEvent.input(input, { target: { value: "YYYY-MM-QQ" } });
+	await fireEvent.input(input, { target: { value: "yyyy-MM-QQ" } });
 	expect(apply).toBeDisabled();
-	expect(await screen.findByText("월과 일을 한 번씩, 연도는 선택적으로 입력하세요.")).toBeInTheDocument();
-	await fireEvent.input(input, { target: { value: "YYYY-MM-DD" } });
+	expect(await screen.findByText(/유효한 Luxon 날짜 형식을 입력하세요/)).toBeInTheDocument();
+	await fireEvent.input(input, { target: { value: "yyyy-MM-dd" } });
 	expect(await screen.findByText(/미리보기: \d{4}-\d{2}-\d{2}/)).toBeInTheDocument();
 	await fireEvent.click(apply);
-	await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).dateFormat).toBe("YYYY-MM-DD"));
+	await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).dateFormat).toBe("yyyy-MM-dd"));
 	const at = new Date(2025, 0, 2, 8, 5).getTime();
 	expect(moment(at, "ko")).toMatch(/^2025-01-02 /);
+	await fireEvent.input(input, { target: { value: "yyyy년 M월 d일 (ccc)" } });
+	expect(await screen.findByText(/미리보기: \d{4}년 \d{1,2}월 \d{1,2}일 \(.+\)/)).toBeInTheDocument();
 	await fireEvent.input(input, { target: { value: "" } });
 	await fireEvent.click(apply);
 	await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).dateFormat).toBe(""));
@@ -31,7 +33,7 @@ it("저장된 날짜 형식은 이야기의 실제 장면 날짜에도 표시된
 	localStorage.clear();
 	history.replaceState(null, "", "#/story/story-root");
 	const transport = createMockTransport();
-	await transport.commands.appSettingsSetV1({ dateFormat: "YYYY년 M월 D일" });
+	await transport.commands.appSettingsSetV1({ dateFormat: "yyyy년 M월 d일" });
 	render(App, { transport });
 	await screen.findByRole("heading", { level: 1, name: "Bookstore Saturday" });
 	await waitFor(() => {

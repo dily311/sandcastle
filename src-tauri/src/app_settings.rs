@@ -642,7 +642,13 @@ impl From<String> for AppSettingsError {
     }
 }
 
-/// YYYY is optional, month (M/MM) and day (D/DD) must each occur once.
+const LUXON_TOKENS: &[&str] = &[
+    "MMMMM", "MMMM", "MMM", "MM", "M", "yyyy", "yy", "dd", "d", "ccccc", "cccc", "ccc", "c", "EEEEE", "EEEE", "EEE", "DDDD", "DDD", "DD", "D", "HH", "H", "hh",
+    "h", "mm", "m", "ss", "s", "a", "tt", "t",
+];
+
+/// Valid Luxon date format: empty (locale default), or valid Luxon tokens containing either a
+/// localized date macro (D-DDDD) or both month (M-MMMMM) and day (d/dd). Must match dateFormat.svelte.ts.
 fn valid_date_format(value: &str) -> bool {
     let mut rest = value.trim();
     if rest.is_empty() {
@@ -651,36 +657,61 @@ fn valid_date_format(value: &str) -> bool {
     if rest.chars().count() > 48 {
         return false;
     }
-    let mut year = false;
-    let mut month = false;
-    let mut day = false;
+    let mut has_macro = false;
+    let mut has_month = false;
+    let mut has_day = false;
     while !rest.is_empty() {
-        if let Some(tail) = rest.strip_prefix("YYYY") {
-            if year {
+        if let Some(after_open) = rest.strip_prefix('\'') {
+            let mut r = after_open;
+            let mut closed = false;
+            while !r.is_empty() {
+                if let Some(after_quote) = r.strip_prefix('\'') {
+                    if let Some(after_escaped) = after_quote.strip_prefix('\'') {
+                        r = after_escaped;
+                    } else {
+                        r = after_quote;
+                        closed = true;
+                        break;
+                    }
+                } else if let Some(ch) = r.chars().next() {
+                    r = &r[ch.len_utf8()..];
+                }
+            }
+            if !closed {
                 return false;
             }
-            year = true;
-            rest = tail;
-        } else if let Some(tail) = rest.strip_prefix("MM").or_else(|| rest.strip_prefix("M")) {
-            if month {
-                return false;
+            rest = r;
+            continue;
+        }
+        if let Some(ch) = rest.chars().next() {
+            if ch.is_ascii_alphabetic() {
+                let Some(token) = LUXON_TOKENS.iter().copied().find(|tok| rest.starts_with(tok)) else {
+                    return false;
+                };
+                let tail = &rest[token.len()..];
+                if tail.starts_with(ch) {
+                    return false;
+                }
+                if token.starts_with('D') {
+                    has_macro = true;
+                } else if token.starts_with('M') {
+                    has_month = true;
+                } else if token == "d" || token == "dd" {
+                    has_day = true;
+                }
+                rest = tail;
+            } else {
+                if !matches!(
+                    ch,
+                    ' ' | '.' | '/' | ',' | '-' | ':' | '(' | ')' | '·' | '~' | '년' | '월' | '일' | '시' | '분' | '초' | '요'
+                ) {
+                    return false;
+                }
+                rest = &rest[ch.len_utf8()..];
             }
-            month = true;
-            rest = tail;
-        } else if let Some(tail) = rest.strip_prefix("DD").or_else(|| rest.strip_prefix("D")) {
-            if day {
-                return false;
-            }
-            day = true;
-            rest = tail;
-        } else if let Some(ch) = rest.chars().next() {
-            if !matches!(ch, ' ' | '.' | '/' | ',' | '-' | '년' | '월' | '일') {
-                return false;
-            }
-            rest = &rest[ch.len_utf8()..];
         }
     }
-    month && day
+    has_macro || (has_month && has_day)
 }
 
 pub struct AppSettingsService {
@@ -922,7 +953,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let service = AppSettingsService::open(dir.path());
         assert!(service.get().date_format.is_empty());
-        for good in ["YYYY-MM-DD", "YYYY년 M월 D일", "MM/DD"] {
+        for good in ["yyyy-MM-dd", "yyyy년 M월 d일 (ccc)", "MMM d, yyyy", "DD", "MM/dd"] {
             assert_eq!(
                 service
                     .update(AppSettingsPatchV1 {
@@ -934,7 +965,7 @@ mod tests {
                 good
             );
         }
-        for bad in ["YYYY-MM-QQ", "MM/MM/DD", "YYYY", "MMM/DD"] {
+        for bad in ["yyyy-MM-QQ", "YYYY-MM-DD", "yyyy", "HH:mm", "'unclosed"] {
             assert_eq!(
                 service
                     .update(AppSettingsPatchV1 {
@@ -943,10 +974,10 @@ mod tests {
                     })
                     .unwrap()
                     .date_format,
-                "MM/DD"
+                "MM/dd"
             );
         }
-        assert_eq!(AppSettingsService::open(dir.path()).get().date_format, "MM/DD");
+        assert_eq!(AppSettingsService::open(dir.path()).get().date_format, "MM/dd");
         assert!(service
             .update(AppSettingsPatchV1 {
                 date_format: Some(String::new()),
