@@ -391,6 +391,7 @@ pub async fn music_widget_set_open_v1(
         }
         let pinned = mailbox.always_on_top();
         let built = tauri::WebviewWindowBuilder::new(&app, LABEL, tauri::WebviewUrl::App("music-widget.html".into()))
+            .devtools(false)
             .title("Sandcastle Music")
             .inner_size(320., 500.)
             .resizable(false)

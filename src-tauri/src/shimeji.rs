@@ -147,6 +147,7 @@ fn place(win: &WebviewWindow, a: &Area, s: &Settings, menu: bool, resize: bool) 
 
 fn open(app: &AppHandle, slot: u8) -> Result<WebviewWindow> {
     tauri::WebviewWindowBuilder::new(app, label(slot)?, tauri::WebviewUrl::App("shimeji.html".into()))
+        .devtools(false)
         .transparent(true)
         .visible(false)
         .decorations(false)
