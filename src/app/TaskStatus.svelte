@@ -38,7 +38,8 @@
 		min-width: 0;
 		height: var(--task-status-height);
 		padding: 0 calc(var(--space-12) + var(--safe-right)) var(--safe-bottom) calc(var(--space-12) + var(--safe-left));
-		background-color: var(--color-main);
+		border-top: var(--stroke-thin) solid var(--color-line);
+		background-color: var(--color-panel);
 		color: var(--color-text-soft);
 		font: var(--text-caption);
 		white-space: nowrap;

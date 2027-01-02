@@ -11,6 +11,7 @@
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import Icon from "$/ui/Icon.svelte";
+	import { showError } from "$/ui/notices.svelte";
 	import Menu, { type MenuItem } from "$/ui/Menu.svelte";
 	import { DEFAULT_MUSIC, ORDERS, platformOf } from "./music";
 	import { creditsOf, itemOf } from "./music.svelte";
@@ -48,6 +49,18 @@
 	let menu = $state<Menu>();
 	/** The song that was pressed with the right button. */
 	let pressed = $state.raw<typeof track>(undefined);
+	function trackMenu(song: typeof track): MenuItem[] {
+		if (!song || !actions) return [];
+		const items = [actions.playlists(song), ...actions.art(song)];
+		if (!app.transport.remoteInfo && (song.source.kind === "local_file" || song.source.kind === "local_folder_file")) {
+			items.push({
+				label: t("music.revealInFolder"),
+				icon: "folder",
+				run: () => void app.commands.musicRevealTrackV1(song.id).catch(error => showError(t("music.ioError"), error)),
+			});
+		}
+		return items;
+	}
 	function onContext(e: MouseEvent, song: typeof track) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -201,7 +214,12 @@
 	{/if}
 	<SongActions bind:this={actions} />
 	{#if linking}<YoutubeDialog onclose={() => linking = false} />{/if}
-	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[...(pressed && actions ? [actions.playlists(pressed), ...actions.art(pressed)] : []), { label: t("music.add"), icon: "plus", items: adds, separated: !!pressed }, ...(music.manualActive ? [{ label: t("music.stopPlayer"), icon: "stop" as const, run: () => void music.stop() }] : []), { label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: !!pressed, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) }, ...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true }))]} />
+	<Menu bind:this={menu} unseen label={pressed ? t("music.trackMenu", { title: pressed.title }) : t("music.player")} items={[
+		...trackMenu(pressed),
+		{ label: t("music.add"), icon: "plus", items: adds, separated: !!pressed },
+		{ label: t(layout.player.pinned ? "music.unpinPlayer" : "music.pinPlayer"), separated: true, run: () => layout.setPlayer({ pinned: !layout.player.pinned }) },
+		...musicWidgetMenuItems(app).map(item => ({ ...item, separated: true })),
+	]} />
 </div>
 
 <style>

@@ -30,13 +30,13 @@
 {#if item === "tracks" || item === "playlists"}
 	<Section title={t(`music.view.${item}`)}>
 		{#key item}
-			{#if item === "tracks" && !browser}<Group><MusicFolders /></Group>{/if}
 			<MusicLibrary view={item} />
 		{/key}
 	</Section>
 {:else}
 <Section title={t("settings.music")}>
 	{#if app.settings}
+	{#if !browser}<Group><MusicFolders /></Group>{/if}
 	<Group title={t("settings.music.player")}>
 		<Row label={t("settings.music.always")} help={t("settings.music.alwaysHelp")}><Switch label={t("settings.music.always")} checked={music.alwaysShown} onchange={alwaysShown => set({ alwaysShown })} /></Row>
 		<Row field label={t("settings.music.volume")}>{@render slide("volume", t("settings.music.volume"), 100, 1, n => `${n}%`)}</Row>
@@ -48,7 +48,6 @@
 			<Row label={t("settings.music.youtube")} help={t("settings.music.youtubeHelp")}><Switch label={t("settings.music.youtube")} checked={music.allowYoutubeEmbed} onchange={allowYoutubeEmbed => set({ allowYoutubeEmbed })} /></Row>
 		{/if}
 	</Group>
-	{#if !browser}<Group><MusicFolders /></Group>{/if}
 	<Group>
 		<Row label={t("music.view.tracks")}><Button aria-label={t("settings.manageOf", { name: t("music.view.tracks") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "tracks" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>
 		<Row label={t("music.view.playlists")}><Button aria-label={t("settings.manageOf", { name: t("music.view.playlists") })} onclick={() => app.router.go({ page: "settings", tab: "music", item: "playlists" })}>{t("side.manage")}<Icon name="forward" small /></Button></Row>

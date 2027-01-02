@@ -37,3 +37,11 @@ export function readSnippets(raw: unknown): ThemeSnippet[] {
 export function snippetStyle(items: ThemeSnippet[], region: SnippetRegion, enabled: boolean): string {
 	return enabled ? readSnippets(items).filter(item => item.enabled && item.region === region).map(item => compileDeclarations(item.source)).filter(Boolean).join(";") : "";
 }
+
+export function snippetCss(items: ThemeSnippet[], scope = ""): string[] {
+	return snippetRegions.flatMap(region => {
+		const declarations = snippetStyle(items, region, true);
+		const part = region === "message-name" ? '[data-part="message-name"]' : '[data-part="prose"] > [data-part="theme-prose"]';
+		return declarations ? [`:root${scope}[data-custom-snippets] [data-part="messages"] ${part}{${declarations}}`] : [];
+	});
+}

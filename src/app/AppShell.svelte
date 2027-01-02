@@ -247,7 +247,7 @@
 	}
 	/* A running task reserves a compact row; the desktop player stays above it. */
 	main:has(> :global(.task-bar)) {
-		--task-status-height: calc(var(--height-control-small) + var(--safe-bottom));
+		--task-status-height: calc(var(--height-control-small) + var(--safe-bottom) + var(--stroke-thin));
 	}
 	main:has(> :global(.task-bar)) > .music-bar {
 		padding-bottom: var(--space-12);

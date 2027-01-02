@@ -316,6 +316,7 @@ export const commands = {
 	musicTrackArtV1: (trackId: string, large: boolean, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("music_track_art_v1", { trackId, large }, options),
 	/**  Another picture for a track, or another part of its own. Nothing goes back to what the file has. */
 	musicTrackArtSetV1: (trackId: string, art: MusicArtV1_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<MusicTrackV1_Serialize>("music_track_art_set_v1", { trackId, art }, options),
+	musicRevealTrackV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_reveal_track_v1", { trackId }, options),
 	musicTrackRemoveV1: (trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_track_remove_v1", { trackId }, options),
 	musicPlaylistUpsertV1: (playlistId: string | null, name: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<MusicPlaylistV1_Serialize>("music_playlist_upsert_v1", { playlistId, name, trackIds }, options),
 	musicPlaylistRemoveV1: (playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("music_playlist_remove_v1", { playlistId }, options),

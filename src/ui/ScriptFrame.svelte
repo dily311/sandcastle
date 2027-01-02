@@ -18,7 +18,7 @@
 		void app.settings?.theme;
 		return frameLook() + html;
 	});
-	const outside = $derived(app.settings?.externalMedia ?? false);
+	const outside = true;
 	/** An old Android WebView lets every frame speak for the app. A newer one has a bridge that listens too. */
 	const apart = platformOf() !== "android" || "addEventListener" in ((window as { ipc?: object }).ipc ?? {});
 	$effect(() => {

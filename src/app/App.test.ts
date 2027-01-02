@@ -88,7 +88,8 @@ describe("앱 뼈대", () => {
 		render(App, { transport: createMockTransport() });
 		const button = (name: string) => screen.getByRole("button", { name });
 		await nav();
-		const row = ["왼쪽 사이드바 닫기", "설정", "통합검색", "이전 화면", "다음 화면"].map(button);
+		const row = ["설정", "왼쪽 사이드바 닫기", "통합검색", "이전 화면", "다음 화면"].map(button);
+		expect(row[0].querySelector("img")).toBeInTheDocument();
 		for (const [i, one] of row.slice(1).entries()) expect(row[i].compareDocumentPosition(one)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
 		expect(button("이전 화면")).toBeDisabled();
 		expect(button("다음 화면")).toBeDisabled();
@@ -750,7 +751,7 @@ describe("앱 뼈대", () => {
 			expect(main.getByText(/Responding in/).textContent).not.toContain("They asked");
 		});
 
-		it.each([false, true])("바깥 그림은 켜기 전까지 주소를 어디에도 내놓지 않고, 켜면 따로 둔 주소에서 연다 (%s)", async externalMedia => {
+		it.each([false, true])("바깥 그림은 이전 설정과 무관하게 격리된 주소에서 연다 (%s)", async externalMedia => {
 			const transport = createMockTransport();
 			const asked = vi.spyOn(transport.commands, "htmlViewV1").mockResolvedValue("http://htmlview.localhost/1");
 			await transport.commands.storyAppendEventV1({ storyId: "story-root", channel: "scene", kind: "assistant", actorId: "person-yuna", audienceIds: ["person-me", "person-yuna"], body: "봐. ![등대](https://a.test/1.png)" });
@@ -759,8 +760,7 @@ describe("앱 뼈대", () => {
 			const frame = () => main.getByTitle("등대") as HTMLIFrameElement;
 			await main.findByTitle("등대");
 			expect(document.body.innerHTML).not.toContain("https://a.test");
-			expect(frame().srcdoc).toContain("a.test · 한 번만 보기");
-			if (!externalMedia) return expect(asked).not.toHaveBeenCalled();
+			expect(frame().srcdoc).not.toContain("data-external");
 			await waitFor(() => expect(frame()).toHaveAttribute("src", "http://htmlview.localhost/1"));
 			expect(frame()).toHaveAttribute("sandbox", "allow-scripts");
 			expect(asked.mock.calls[0][0]).toContain("https://a.test/1.png");
@@ -1592,20 +1592,17 @@ describe("앱 뼈대", () => {
 			await waitFor(() => expect(redraw).toHaveBeenCalledWith(expect.objectContaining({ storyId: "story-root", streaming: false })));
 		}, 15000);
 
-		it("이전 프리셋 전용 정규식은 직접 켜야 개요에 표시된다", async () => {
+		it.each([undefined, false])("이전 프리셋의 정규식이 별도 설정 없이 개요에 표시된다 (%s)", async regexEnabled => {
 			const { side } = await open(async commands => {
-				const dataJson = JSON.stringify({ prompts: [], regexScripts: [{ scriptName: "이전 규칙", findRegex: "우편함", placement: [2] }] });
+				const dataJson = JSON.stringify({ prompts: [], regexEnabled, regexScripts: [{ scriptName: "이전 규칙", findRegex: "우편함", placement: [2] }] });
 				const legacy = await commands.libraryUpsertV1({ kind: "preset", name: "이전 프리셋", scope: "global", enabled: true, sortOrder: 0, dataJson });
 				await commands.storyBindLibraryV1({ storyId: "story-root", presetId: legacy.id, lorebookIds: [] });
 			});
 			await side.findByRole("button", { name: "프리셋: 이전 프리셋" });
-			expect(side.queryByText("이전 규칙")).toBeNull();
-			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
-			const toggle = await side.findByRole("switch", { name: "프리셋 정규식 사용" });
-			expect(toggle).not.toBeChecked();
-			await fireEvent.click(toggle);
-			await fireEvent.click(side.getByRole("tab", { name: "개요" }));
 			expect(await side.findByText("이전 규칙")).toBeInTheDocument();
+			await fireEvent.click(side.getByRole("tab", { name: "컨텍스트" }));
+			await side.findByRole("switch", { name: "이전 규칙 사용" });
+			expect(side.queryByRole("switch", { name: "프리셋 정규식 사용" })).toBeNull();
 		}, 15000);
 
 		it("프리셋 전용 정규식은 프리셋을 따라가고 마지막 규칙을 삭제해도 프리셋은 남는다", async () => {
@@ -2692,48 +2689,46 @@ describe("앱 뼈대", () => {
 				{ id: "a", name: "Red name", region: "message-name", enabled: true, source: "color: #123456" },
 				{ id: "b", name: "Blue prose", region: "message-text", enabled: true, source: "color: #654321" },
 			];
-			await transport.commands.libraryUpsertV1({ id: "t-css", kind: "theme", name: "CSS test", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {}, snippets, snippetsEnabled: false }) });
-			await transport.commands.appSettingsSetV1({ theme: "t-css" });
+			localStorage.setItem("sandcastle.globalSnippets", JSON.stringify(snippets));
 			history.replaceState(null, "", "#/settings/theme");
 			render(App, { transport });
-			const row = (await screen.findByText("사용자 CSS 스니펫")).closest<HTMLElement>(".row")!;
+			const row = (await screen.findByText("CSS 스니펫")).closest<HTMLElement>(".row")!;
+			expect(screen.queryByRole("switch", { name: "외부 미디어 허용" })).toBeNull();
 			expect(within(row).queryByRole("switch")).toBeNull();
 			expect(within(row).getByText("2개")).toBeInTheDocument();
 			await fireEvent.click(within(row).getByRole("button", { name: "CSS 스니펫 관리" }));
 			const manager = within(await screen.findByRole("dialog", { name: "CSS 스니펫" }));
-			const red = manager.getByRole("switch", { name: "Red name" });
-			const blue = manager.getByRole("switch", { name: "Blue prose" });
-			expect(red).not.toBeChecked();
-			expect(blue).not.toBeChecked();
-			await fireEvent.click(red);
+			await fireEvent.click(manager.getByRole("switch", { name: "Blue prose" }));
+			await fireEvent.click(manager.getAllByRole("button", { name: "편집" })[1]);
+			await fireEvent.click(manager.getByRole("button", { name: "위로 이동" }));
 			await fireEvent.click(manager.getByRole("button", { name: "스니펫 적용" }));
-			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toContain("color:#123456"));
-			expect(document.getElementById("own-themes")!.textContent).not.toContain("color:#654321");
-			const saved = JSON.parse((await transport.commands.libraryListV1("theme", false)).find(i => i.id === "t-css")!.dataJson);
-			expect(saved.snippets.map((s: { enabled: boolean }) => s.enabled)).toEqual([true, false]);
+			const sheet = document.getElementById("global-snippets")!;
+			expect(sheet.textContent).toContain("color:#123456");
+			expect(sheet.textContent).not.toContain("color:#654321");
+			expect(JSON.parse(localStorage.getItem("sandcastle.globalSnippets")!)).toEqual([{ ...snippets[1], enabled: false }, snippets[0]]);
+			await fireEvent.click(manager.getByRole("button", { name: "삭제" }));
+			await fireEvent.click(manager.getByRole("button", { name: "스니펫 적용" }));
+			expect(within(row).getByText("1개")).toBeInTheDocument();
 		});
 
-		it("제한된 CSS 스니펫은 적용하기 전에는 화면에 들어가지 않으며 복구 스위치로 끌 수 있다", async () => {
+		it("사용자 테마 없이 추가한 스니펫은 기본으로 켜지고 검증 후 적용된다", async () => {
 			const transport = createMockTransport();
-			await transport.commands.libraryUpsertV1({ id: "t-css", kind: "theme", name: "CSS test", scope: "global", enabled: true, sortOrder: 0, dataJson: JSON.stringify({ light: {}, dark: {} }) });
-			await transport.commands.appSettingsSetV1({ theme: "t-css" });
-			history.replaceState(null, "", "#/settings/theme/t-css");
+			history.replaceState(null, "", "#/settings/theme");
 			render(App, { transport });
-			await fireEvent.click(await screen.findByRole("button", { name: "관리" }));
+			await fireEvent.click(await screen.findByRole("button", { name: "CSS 스니펫 관리" }));
 			await fireEvent.click(await screen.findByRole("button", { name: "새 스니펫" }));
-			await fireEvent.click(screen.getByRole("switch", { name: "새 스니펫" }));
+			expect(screen.getByRole("switch", { name: "새 스니펫" })).toBeChecked();
 			const source = screen.getByRole("textbox", { name: "CSS 선언" });
 			const apply = screen.getByRole("button", { name: "스니펫 적용" });
 			await fireEvent.input(source, { target: { value: "color: #123456; background-image: url(https://example.com)" } });
 			expect(apply).toBeDisabled();
 			await fireEvent.input(source, { target: { value: "color: #123456" } });
 			expect(apply).toBeEnabled();
-			expect(document.getElementById("own-themes")!.textContent).not.toContain('color:#123456');
+			const sheet = document.getElementById("global-snippets")!;
+			expect(sheet.textContent).toBe("");
 			await fireEvent.click(apply);
-			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).toContain('[data-custom-snippets] [data-part="messages"] [data-part="message-name"]{color:#123456}'));
+			expect(sheet.textContent).toBe(':root[data-custom-snippets] [data-part="messages"] [data-part="message-name"]{color:#123456}');
 			expect(document.documentElement).toHaveAttribute("data-custom-snippets");
-			await fireEvent.click(screen.getByRole("button", { name: "이 테마에서 모두 끄기" }));
-			await waitFor(() => expect(document.getElementById("own-themes")!.textContent).not.toContain('color:#123456'));
 		});
 		it("테마 파일을 가져오고, 다른 파일이면 알린다", async () => {
 			const { mine } = await gallery();
@@ -3962,8 +3957,8 @@ describe("앱 뼈대", () => {
 			// It stays where it is, or its scripts would begin anew again and again.
 			await new Promise(done => setTimeout(done, 700));
 			expect(seen).toHaveBeenCalledTimes(1);
-			// Scripts are not told who is reading, and nothing comes from outside while that is off.
-			expect(seen).toHaveBeenCalledWith(expect.stringContaining("<b>User</b>"), false);
+			// The isolated frame receives a generic reader name and can display external media.
+			expect(seen).toHaveBeenCalledWith(expect.stringContaining("<b>User</b>"), true);
 			expect((await meta()).introScripts).toBe(true);
 			// Where they cannot run, the words still show.
 			seen.mockRejectedValue({ code: "VALIDATION" });

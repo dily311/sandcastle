@@ -12,15 +12,14 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it("places notification position immediately below external media and still saves it", async () => {
+it("removes the external media switch and still saves notification position", async () => {
 	const transport = createMockTransport({ snapshot: { ...fixtures.snapshot, tasks: [], activeProgress: [] } });
 	await transport.commands.appSettingsSetV1({ language: "en" });
 	render(App, { transport });
 	await fireEvent.click(await screen.findByRole("button", { name: "Settings" }, { timeout: 12000 }));
 	await fireEvent.click(await screen.findByRole("link", { name: "Theme" }, { timeout: 12000 }));
 	const setting = await screen.findByRole("combobox", { name: "Where messages appear" }, { timeout: 12000 });
-	const external = screen.getByRole("switch", { name: /external/i });
-	expect(external.closest(".row")?.nextElementSibling).toBe(setting.closest(".row"));
+	expect(screen.queryByRole("switch", { name: /external/i })).toBeNull();
 	await fireEvent.change(setting, { target: { value: "top_right" } });
 	await waitFor(async () => expect((await transport.commands.appSettingsGetV1()).noticePlace).toBe("top_right"));
 });

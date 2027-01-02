@@ -359,7 +359,7 @@ async fn preset_regex_round_trips_through_checked_archive_into_fresh_store() {
     assert_eq!(items.len(), 2);
     for item in items {
         let data: Value = serde_json::from_str(&item.data_json).unwrap();
-        assert_eq!(data["regexEnabled"], item.name == "A");
+        assert_eq!(data["regexEnabled"], true);
         assert_eq!(data["regexScripts"][0]["replaceString"], "우편함!");
         assert_eq!(data["regexScripts"][0]["markdownOnly"], true);
     }

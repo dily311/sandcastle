@@ -4,6 +4,7 @@ import { DEFAULT_THEME, THEMES, type Mode } from "$/lib/design/themes";
 import { ensureThemeLoaded, isThemeLoaded } from "$/lib/design/themes/load";
 import { namespacedKey } from "$/lib/storageNamespace";
 import { cssOf, themeOf, type ThemeAppearance } from "./themes";
+import { readSnippets, snippetCss, type ThemeSnippet } from "./themeSnippets";
 import { lookFrom, wearLook } from "./side/look";
 import { setDateFormat } from "$/ui/dateFormat.svelte";
 import { setLanguage, t, type TextKey } from "$/i18n/index.svelte";
@@ -131,14 +132,41 @@ function restoreAppearance() {
 }
 
 const OWN = "sandcastle.themes";
-function wear(items: Dress[], css: string) {
-	let sheet = document.getElementById("own-themes");
+function setSheet(id: string, css: string) {
+	let sheet = document.getElementById(id);
 	if (!sheet) {
 		sheet = document.createElement("style");
-		sheet.id = "own-themes";
+		sheet.id = id;
 		document.head.append(sheet);
 	}
 	sheet.textContent = css;
+}
+
+const SNIPPETS = "sandcastle.globalSnippets";
+let snippets = $state.raw<ThemeSnippet[]>([]);
+export const globalSnippets = () => snippets;
+
+function wearSnippets(items: ThemeSnippet[]) {
+	snippets = items;
+	setSheet("global-snippets", snippetCss(items).join("\n"));
+}
+
+export function setGlobalSnippets(items: ThemeSnippet[]) {
+	const safe = readSnippets(items);
+	localStorage.setItem(namespacedKey(SNIPPETS), JSON.stringify(safe));
+	wearSnippets(safe);
+}
+
+function restoreSnippets() {
+	try {
+		wearSnippets(readSnippets(JSON.parse(localStorage.getItem(namespacedKey(SNIPPETS)) ?? "[]")));
+	} catch {
+		wearSnippets([]);
+	}
+}
+
+function wear(items: Dress[], css: string) {
+	setSheet("own-themes", css);
 	own = items;
 	paint();
 }
@@ -170,6 +198,7 @@ function restoreOwnThemes() {
 export function restoreForCurrentNamespace(): Promise<void> {
 	snippetsAllowed = localStorage.getItem(SNIPPETS_DISABLED) !== "1";
 	restoreOwnThemes();
+	restoreSnippets();
 	restoreAppearance();
 	return appearanceReady();
 }

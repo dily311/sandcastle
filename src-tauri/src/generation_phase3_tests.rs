@@ -366,7 +366,7 @@ async fn on_the_phone_someone_told_the_story_so_far_knows_what_the_teller_heard(
     env.close().await;
 }
 #[tokio::test]
-async fn preset_regex_import_switch_and_legacy_copy_apply_once() {
+async fn preset_regex_import_and_legacy_copy_apply_once() {
     let env = Env::new(None).await;
     let script = json!({"scriptName":"Mailbox","findRegex":"우편함","replaceString":"우편함!","placement":[1,2],"markdownOnly":true,"promptOnly":true});
     let raw = json!({"prompts":[],"extensions":{"regex_scripts":[script,
@@ -436,8 +436,8 @@ async fn preset_regex_import_switch_and_legacy_copy_apply_once() {
             assert_eq!(draw()?, "우편함!");
             copy.enabled = false;
             s::library_upsert(tx, copy.clone())?;
-            assert_eq!(draw()?, "우편함");
-            data["regexEnabled"] = true.into();
+            assert_eq!(draw()?, "우편함!");
+            data["regexEnabled"] = false.into();
             s::library_upsert(tx, item("preset", "legacy", data))?;
             assert_eq!(draw()?, "우편함!");
             copy.enabled = true;
@@ -481,7 +481,7 @@ async fn preset_regex_follows_selection_after_global_rules_in_prompt_and_display
         (Some("first"), "after-first"),
         (Some("second"), "second"),
         (None, "commonword"),
-        (Some("legacy"), "commonword"),
+        (Some("legacy"), "legacy"),
         (Some("inactive"), "commonword"),
         (Some("first"), "after-first"),
     ] {

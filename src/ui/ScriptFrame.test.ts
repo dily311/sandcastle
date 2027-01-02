@@ -24,4 +24,5 @@ it("프레임을 가려낼 수 없는 옛 Android에서는 스크립트를 열�
 	(window as { ipc?: object }).ipc = { postMessage() {}, addEventListener() {} };
 	const now = render(ScriptFrame, { html: "<script>1</script>", title: "소개", onfail: () => {} });
 	await waitFor(() => expect(now.container.querySelector("iframe")).toHaveAttribute("sandbox", "allow-scripts"));
+	expect(mockApp.commands.htmlScriptViewV1).toHaveBeenCalledWith(expect.stringContaining("<script>1</script>"), true);
 });

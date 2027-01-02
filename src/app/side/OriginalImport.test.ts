@@ -9,7 +9,11 @@ it("downloads the untouched original as JSON data only after clicking", async ()
 	const raw = JSON.stringify([{ findRegex: "hello", replaceString: "x".repeat(4097) }]);
 	render(OriginalImport, { raw, name: "Example" });
 	expect(saveFile).not.toHaveBeenCalled();
-	await fireEvent.click(screen.getByRole("button", { name: t("tavern.originalJson", { name: "Example" }) }));
+	const label = t("tavern.originalJson", { name: "Example" });
+	const button = screen.getByRole("button", { name: label });
+	expect(button).toHaveAttribute("aria-label", label);
+	expect(button.textContent?.trim()).toBe("");
+	await fireEvent.click(button);
 	expect(saveFile).toHaveBeenCalledTimes(1);
 	const [name, blob] = vi.mocked(saveFile).mock.calls[0];
 	expect(name).toBe("original-import.json");

@@ -151,6 +151,11 @@ fn path_error(err: story_core::StoryCoreError) -> u16 {
 /// The folder a file of this device lies in, and its name.
 #[cfg(not(target_os = "android"))]
 pub(crate) fn place<'a>(data: &Path, source: &'a StreamSource) -> Result<(ExternalDir, &'a str), u16> {
+    local_place(data, source).map(|(dir, name, _)| (dir, name))
+}
+
+#[cfg(not(target_os = "android"))]
+pub(crate) fn local_place<'a>(data: &Path, source: &'a StreamSource) -> Result<(ExternalDir, &'a str, std::path::PathBuf), u16> {
     use MusicSourceV1::*;
     let name = source.source.name().ok_or(403u16)?;
     let (root, segments, folder): (&str, &[String], bool) = match &source.source {
@@ -158,11 +163,12 @@ pub(crate) fn place<'a>(data: &Path, source: &'a StreamSource) -> Result<(Extern
         LocalFolderFile { rel_segments, .. } => (source.root.as_deref().ok_or(404u16)?, rel_segments, true),
         _ => return Err(403),
     };
-    let (mut dir, _) = ExternalDir::open_existing_dir(data, Path::new(root), folder).map_err(path_error)?;
+    let (mut dir, mut path) = ExternalDir::open_existing_dir(data, Path::new(root), folder).map_err(path_error)?;
     for segment in segments {
         dir = dir.child_existing(segment).map_err(path_error)?;
+        path.push(segment);
     }
-    Ok((dir, name))
+    Ok((dir, name, path))
 }
 /// A file the person let this app read. The tree it was found in has to be the one that is kept.
 #[cfg(target_os = "android")]

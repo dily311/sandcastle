@@ -15,8 +15,7 @@
 	const change = (name: PromptName, part: Override) => (overrides = { ...overrides, [name]: { ...overrides[name], ...part } });
 </script>
 
-<section>
-	<details class="all">
+<details class="all">
 	<summary><Icon name="forward" small /><h2>{t("preset.prompts")}</h2></summary>
 	<p class="note">{t("preset.promptsHelp")}</p>
 	{#each groups as { title, names, switched } (title)}
@@ -37,17 +36,12 @@
 			{/each}
 		</div>
 	{/each}
-	</details>
-</section>
+</details>
 
 <style>
-	section {
-		margin-top: var(--space-16);
-		padding-top: var(--space-16);
-		border-top: var(--stroke-thin) solid var(--color-line);
-	}
-	.all > summary {
-		cursor: pointer;
+	.note {
+		color: var(--color-text-soft);
+		font: var(--text-caption);
 	}
 	.all > summary > h2 {
 		display: inline;
@@ -111,7 +105,7 @@
 	textarea {
 		display: block;
 		width: 100%;
-		max-height: 50vh;
+		max-height: var(--height-space);
 		margin: var(--space-4) 0 var(--space-8);
 		padding: var(--space-8);
 		border: 0;

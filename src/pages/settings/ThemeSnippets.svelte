@@ -3,13 +3,14 @@
 	import { t } from "$/i18n/index.svelte";
 	import { compileDeclarations, readSnippets, snippetStyle, snippetRegions, type ThemeSnippet } from "$/app/themeSnippets";
 	import Button from "$/ui/Button.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import TextField from "$/ui/TextField.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 
-	let { items, enabled, title = t("theme.snippets"), onapply }: { items: ThemeSnippet[]; enabled: boolean; title?: string; onapply: (items: ThemeSnippet[], enabled: boolean) => void } = $props();
+	let { items, enabled = true, legacy = false, onapply }: { items: ThemeSnippet[]; enabled?: boolean; legacy?: boolean; onapply: (items: ThemeSnippet[], enabled: boolean) => void } = $props();
 	let draft = $state<ThemeSnippet[]>(untrack(() => readSnippets(items).map(item => ({ ...item, enabled: enabled && item.enabled }))));
 	let editing = $state<string | null>(null);
 	const valid = $derived(draft.every(item => item.name.trim() && compileDeclarations(item.source) !== null));
@@ -23,13 +24,11 @@
 	function add() {
 		if (draft.length >= 20) return;
 		editing = crypto.randomUUID();
-		draft.push({ id: editing, name: t("theme.snippetNew"), enabled: false, region: "message-name", source: "" });
+		draft.push({ id: editing, name: t("theme.snippetNew"), enabled: true, region: "message-name", source: "" });
 	}
 </script>
 
-<Group {title}>
-
-
+<Group>
 	{#each draft as item, index (item.id)}
 		<div class="snippet">
 			<Row label={item.name}><div class="actions"><Button aria-expanded={editing === item.id} onclick={() => (editing = editing === item.id ? null : item.id)}>{t("theme.snippetEdit")}</Button><Switch label={item.name} checked={item.enabled} onchange={on => (item.enabled = on)} /></div></Row>
@@ -54,8 +53,7 @@
 		<p style={snippetStyle(draft, "message-text", true)}>{t("theme.sampleOther")}</p>
 	</div>
 	<div class="actions">
-		<Button disabled={draft.length >= 20} onclick={add}>{t("theme.snippetNew")}</Button>
-		<Button onclick={() => { draft = readSnippets(items).map(item => ({ ...item, enabled: false })); onapply(readSnippets(draft), false); }}>{t("theme.snippetsDisable")}</Button>
+		{#if !legacy}<IconButton icon="plus" label={t("theme.snippetNew")} disabled={draft.length >= 20} onclick={add} />{/if}
 		<Button look="primary" disabled={!valid} onclick={() => onapply(readSnippets(draft), draft.some(item => item.enabled))}>{t("theme.snippetsApply")}</Button>
 	</div>
 </Group>

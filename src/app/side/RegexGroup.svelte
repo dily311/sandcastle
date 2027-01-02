@@ -39,7 +39,7 @@
 		for (const { item, scripts } of regroup(items, next)) {
 			if (item.kind === "preset") {
 				if (onpreset) onpreset(scripts);
-				else await app.library.save(item, { dataJson: JSON.stringify({ ...JSON.parse(item.dataJson), regexScripts: scripts }) });
+				else await app.library.save(item, { dataJson: JSON.stringify({ ...JSON.parse(item.dataJson), regexScripts: scripts, regexEnabled: scripts.length > 0 }) });
 			} else if (scripts.length || hasUnlistedOriginal(item)) await app.library.save(item, { dataJson: JSON.stringify(scripts) });
 			else await app.library.remove(item.id);
 		}
@@ -57,8 +57,7 @@
 	const change = (row: Row, patch: Partial<Script>) => store(rows.map(r => (r === row ? { item: r.item, script: { ...r.script, ...patch } } : r)));
 </script>
 
-<details open>
-	<summary><span class="caret"><Icon name="forward" small /></span><b>{name}</b><small>{active}/{rows.length}</small></summary>
+{#snippet rules()}
 	<ul {@attach sorting.list}>
 		{#each rows as row, i (i)}
 			<li class:held={sorting.held === i}>
@@ -73,10 +72,21 @@
 			</li>
 		{/each}
 	</ul>
-	{#each items.filter(item => item.kind === "regex" && item.rawJson !== item.dataJson) as item (item.id)}
-		<OriginalImport raw={item.rawJson} name={item.name} />
-	{/each}
-</details>
+{/snippet}
+
+{#if onpreset}
+	{@render rules()}
+{:else}
+	<details open>
+		<summary>
+			<span class="caret"><Icon name="forward" small /></span><b>{name}</b><small>{active}/{rows.length}</small>
+			{#each items.filter(item => item.kind === "regex" && item.rawJson !== item.dataJson) as item (item.id)}
+				<OriginalImport raw={item.rawJson} name={item.name} />
+			{/each}
+		</summary>
+		{@render rules()}
+	</details>
+{/if}
 {#if editing}
 	{@const row = editing}
 	<RegexDialog script={row.script} onsave={script => change(row, script)} onconvert={row.item.kind === "preset" ? undefined : () => (converting = { itemId: row.item.id, scriptIndex: indexOf(row) })} onclose={() => (editing = null)} />
@@ -96,7 +106,8 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-6);
-		padding: var(--space-8);
+		flex-wrap: wrap;
+		padding: var(--space-4) var(--space-8);
 		background: var(--color-selected);
 		color: var(--color-on-selected);
 		font: var(--text-caption);
@@ -149,7 +160,7 @@
 	ul li .grip {
 		display: grid;
 		place-items: center;
-		width: 1.5rem;
+		width: var(--space-24);
 		padding: 0;
 		border: 0;
 		background: transparent;

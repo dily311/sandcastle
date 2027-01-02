@@ -208,10 +208,7 @@ pub fn export_preset_value(preset: &Preset, raw: &str) -> Value {
             ours.insert("utilityPrompts".into(), json!(said));
         }
         if !preset.regex_scripts.is_empty() {
-            ours.insert(
-                "regexEnabled".into(),
-                json!(preset.regex_enabled.unwrap_or(false)),
-            );
+            ours.insert("regexEnabled".into(), json!(true));
         }
     }
     if let Some(extensions) = out.get_mut("extensions").and_then(Value::as_object_mut) {

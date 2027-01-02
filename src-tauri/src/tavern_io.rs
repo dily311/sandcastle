@@ -115,12 +115,8 @@ pub fn decode(bytes: Vec<u8>, name: &str, scope: (&str, Option<String>)) -> s::R
         let (label, data) = match kind {
             t::Kind::Preset => {
                 let imported = t::parse_preset_import(bytes).map_err(parse_error)?;
-                let mut preset = imported.value;
                 out.warnings = imported.warnings;
-                if !preset.regex_scripts.is_empty() {
-                    preset.regex_enabled.get_or_insert(true);
-                }
-                ("preset", json(preset)?)
+                ("preset", json(imported.value)?)
             }
             t::Kind::Lorebook => ("lorebook", json(t::parse_lorebook(bytes).map_err(parse_error)?)?),
             t::Kind::Regex => {

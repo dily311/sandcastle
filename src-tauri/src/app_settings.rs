@@ -527,7 +527,7 @@ impl Default for AppSettingsV1 {
             delete_permanently: false,
             story_cards: false,
             game_enabled: false,
-            external_media: false,
+            external_media: true,
             status_place: Default::default(),
             notice_place: Default::default(),
             window_frame: false,

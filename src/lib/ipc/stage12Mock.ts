@@ -154,7 +154,7 @@ export function createStage12MockHandlers(requireStoryReady: () => void, stories
 		textLook: { size: null, width: null, line: null, serif: false },
 		messageLook: { style: "theme", characterFace: "circle", personaFace: "circle", showTime: true, showNumber: true, showTokens: false, speech: "plain", names: "plain" },
 		reasoning: { formats: {} },
-		externalMedia: false,
+		externalMedia: true,
 		statusPlace: "top",
 		noticePlace: "bottom",
 		windowFrame: false,

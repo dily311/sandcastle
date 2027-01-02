@@ -243,6 +243,7 @@ export const linkCommandTable = {
 	musicTagsReadV1: { cmd: "music_tags_read_v1", args: [], policy: "local_on_client" },
 	musicTrackArtV1: { cmd: "music_track_art_v1", args: ["trackId", "large"], policy: "local_on_client" },
 	musicTrackArtSetV1: { cmd: "music_track_art_set_v1", args: ["trackId", "art"], policy: "local_on_client" },
+	musicRevealTrackV1: { cmd: "music_reveal_track_v1", args: ["trackId"], policy: "host_only" },
 	musicTrackRemoveV1: { cmd: "music_track_remove_v1", args: ["trackId"], policy: "local_on_client" },
 	musicPlaylistUpsertV1: { cmd: "music_playlist_upsert_v1", args: ["playlistId", "name", "trackIds"], policy: "local_on_client" },
 	musicPlaylistRemoveV1: { cmd: "music_playlist_remove_v1", args: ["playlistId"], policy: "local_on_client" },

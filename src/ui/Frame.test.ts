@@ -117,24 +117,14 @@ describe("Frame", () => {
 		expect(mockApp.commands.htmlViewV1).not.toHaveBeenCalled();
 	});
 
-	it("기본 content 모드에서는 기존 외부 미디어 차단/허용 동작을 유지한다", async () => {
+	it("본문은 이전 설정과 무관하게 격리된 주소로 외부 미디어를 불러온다", async () => {
 		const html = '<img src="https://a.test/1.png" alt="등대">';
-
-		// externalMedia = false: data-external 버튼이 있는 srcdoc 유지, htmlViewV1 미호출
-		const first = render(Frame, { html, title: "본문" });
-		await vi.advanceTimersByTimeAsync(1000);
+		const view = render(Frame, { html, title: "본문" });
+		expect(view.container.querySelector("iframe")?.srcdoc).not.toContain("data-external");
 		expect(mockApp.commands.htmlViewV1).not.toHaveBeenCalled();
-		const blockedFrame = first.container.querySelector("iframe");
-		expect(blockedFrame?.getAttribute("sandbox")).toBe("allow-same-origin");
-		expect(blockedFrame?.getAttribute("srcdoc")).toContain('data-external=""');
-		first.unmount();
-
-		// externalMedia = true: WAIT 이후 htmlViewV1 호출 및 allow-scripts iframe 전환
-		mockApp.settings.externalMedia = true;
-		const second = render(Frame, { html, title: "본문" });
 		await vi.advanceTimersByTimeAsync(350);
 		expect(mockApp.commands.htmlViewV1).toHaveBeenCalledTimes(1);
-		const allowedFrame = second.container.querySelector("iframe");
+		const allowedFrame = view.container.querySelector("iframe");
 		expect(allowedFrame?.getAttribute("sandbox")).toBe("allow-scripts");
 		expect(allowedFrame?.getAttribute("src")).toBe("https://sandbox.local/view");
 	});

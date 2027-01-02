@@ -555,8 +555,7 @@ export function createPhase3MockHandlers(
 			const extensions = isRecord(parsed.extensions) ? parsed.extensions : {};
 			const scripts = parsed.regex_scripts ?? extensions.regex_scripts ?? parsed.regexScripts ?? extensions.regexScripts;
 			if (!Array.isArray(scripts) || !scripts.length) return libraryImport("preset", fileName, rawJson, rawJson);
-			const own = isRecord(extensions.sandcastle) ? extensions.sandcastle : {};
-			const data = { ...parsed, regexScripts: scripts, regexEnabled: parsed.regexEnabled ?? own.regexEnabled ?? true };
+			const data = { ...parsed, regexScripts: scripts, regexEnabled: true };
 			return libraryImport("preset", fileName, JSON.stringify(data), rawJson);
 		}
 

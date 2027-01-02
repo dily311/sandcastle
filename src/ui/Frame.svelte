@@ -1,31 +1,27 @@
 <script lang="ts">
 	import { shownMode } from "$/app/appearance.svelte";
 	import { useApp } from "$/app/state.svelte";
-	import { t } from "$/i18n/index.svelte";
 	import { pageWith } from "./external";
 	import { frameLook } from "./frameLook";
 
-	/** Shows HTML that was not written by the app. None of its scripts run, and media from other sites wait until they are let in. */
+	/** Shows HTML that was not written by the app. External media load only in isolated content frames. */
 	let { html, title, mode = "content" }: { html: string; title: string; mode?: "content" | "status-panel" } = $props();
 	const app = useApp();
 	const WAIT = 300;
 	const MOST = 20_000;
 	let height = $state(0);
-	/** Let in for as long as this is on screen. */
-	let once = $state(false);
 	let address = $state<string | null>(null);
 	let frame = $state<HTMLIFrameElement>();
 	const statusPanel = $derived(mode === "status-panel");
-	const button = (site: string, alt: string) => t("external.once", { site: alt ? `${alt} · ${site}` : site });
-	const allowed = $derived(!statusPanel && (once || (app.settings?.externalMedia ?? false)));
-	const outside = $derived(allowed ? pageWith(html, true, button) : null);
+	const allowed = $derived(!statusPanel);
+	const outside = $derived(allowed ? pageWith(html, true) : null);
 
 	const look = $derived.by(() => {
 		void shownMode();
 		void app.settings?.theme;
 		return frameLook();
 	});
-	const page = $derived(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">${look}${pageWith(html, false, button, !statusPanel).html}`);
+	const page = $derived(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">${look}${pageWith(html, false).html}`);
 
 	// While a reply is written its page changes with every word. Only one that holds still is asked for.
 	const wanted = $derived(!statusPanel && outside?.sites.length ? look + outside.html : null);
@@ -54,7 +50,6 @@
 			inside.addEventListener("click", e => {
 				const pressed = e.target as Element | null;
 				if (pressed?.closest?.("a")) e.preventDefault();
-				if (!statusPanel && pressed?.closest?.("[data-external]")) once = true;
 			});
 			if (typeof ResizeObserver === "undefined") return;
 			watch?.disconnect();

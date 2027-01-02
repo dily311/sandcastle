@@ -246,6 +246,7 @@ macro_rules! link_commands {
             music_tags_read_v1: LocalOnClient blocked(state) None,
             music_track_art_v1: LocalOnClient blocked(state, trackId, large) None,
             music_track_art_set_v1: LocalOnClient blocked(state, trackId, art) None,
+            music_reveal_track_v1: HostOnly blocked(state, trackId) None,
             music_track_remove_v1: LocalOnClient blocked(state, trackId) None,
             music_playlist_upsert_v1: LocalOnClient blocked(state, playlistId, name, trackIds) None,
             music_playlist_remove_v1: LocalOnClient blocked(state, playlistId) None,

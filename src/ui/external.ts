@@ -46,13 +46,13 @@ const hasInternalMedia = (media: Element) => {
 
 /**
  * The page with its outside media, or with a button for each while they are not `shown`.
- * When `allowButtons` is false and `shown` is false, external media and URLs are stripped silently.
+ * Without a button renderer or with `allowButtons` false, when `shown` is false, external media and URLs are stripped silently.
  * It is read without being drawn, so that reading it asks for nothing.
  */
 export function pageWith(
 	html: string,
 	shown: boolean,
-	button: (site: string, alt: string) => string,
+	button?: (site: string, alt: string) => string,
 	allowButtons = true,
 ): { html: string; sites: string[] } {
 	const page = new DOMParser().parseFromString(html, "text/html");
@@ -80,7 +80,7 @@ export function pageWith(
 		]);
 		const site = rawUrls.flatMap(raw => addressOf(raw) ?? [])[0]?.site;
 		if (shown || !site || !page.contains(media)) continue;
-		if (!allowButtons) {
+		if (!button || !allowButtons) {
 			if (!hasInternalMedia(media)) media.remove();
 			sites.add(site);
 			continue;
@@ -94,7 +94,7 @@ export function pageWith(
 		buttons++;
 	}
 	for (const one of page.querySelectorAll("*")) {
-		if (one.tagName !== "A" || !allowButtons) {
+		if (one.tagName !== "A" || !allowButtons || (!shown && !button)) {
 			for (const name of ADDRESSES) {
 				if (one.hasAttribute(name) && !pass(one.getAttribute(name)!)) one.removeAttribute(name);
 			}
@@ -112,7 +112,7 @@ export function pageWith(
 		media.removeAttribute("autoplay");
 		media.setAttribute("controls", "");
 	}
-	if (!shown && allowButtons && sites.size && !buttons) {
+	if (!shown && button && allowButtons && sites.size && !buttons) {
 		const stand = page.createElement("button");
 		stand.type = "button";
 		stand.dataset.external = "";

@@ -76,7 +76,7 @@
 	</header>
 	{#if item.kind === "preset"}
 		<p>{t("side.presetShared")}</p>
-		<div class="sheet"><Panel><PresetEditor preset={item} /></Panel></div>
+		<PresetEditor preset={item} />
 	{:else if item.kind === "lorebook"}
 		<div class="lore-tools">
 			<SearchField label={t("lore.search")} bind:value={query} />

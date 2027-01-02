@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { t } from "$/i18n/index.svelte";
-	import Button from "$/ui/Button.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import { saveFile } from "../files";
 	let { raw, name }: { raw: string; name: string } = $props();
@@ -12,4 +12,4 @@
 		}
 	}
 </script>
-<Button onclick={download}>{t("tavern.originalJson", { name })}</Button>
+<IconButton icon="download" label={t("tavern.originalJson", { name })} onclick={download} />

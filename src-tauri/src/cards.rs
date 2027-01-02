@@ -253,7 +253,7 @@ fn flatten_card_nodes(nodes: &[t::CardNode], out: &mut String) {
 /// Global rules precede the selected preset, followed by character and story rules.
 /// Older imports may still have an identical, independently editable global copy.
 pub(crate) fn insert_preset_rules(rules: &mut Vec<t::RegexScript>, global_end: usize, preset: &t::Preset) {
-    if preset.regex_enabled != Some(true) || preset.regex_scripts.is_empty() {
+    if preset.regex_scripts.is_empty() {
         return;
     }
     let extra: Vec<_> = preset

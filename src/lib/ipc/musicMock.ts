@@ -30,6 +30,7 @@ type MusicCommands = Pick<
 	| "musicTagsReadV1"
 	| "musicTrackArtV1"
 	| "musicTrackArtSetV1"
+	| "musicRevealTrackV1"
 	| "musicTrackRemoveV1"
 	| "musicPlaylistUpsertV1"
 	| "musicPlaylistRemoveV1"
@@ -204,6 +205,12 @@ export function createMusicMockHandlers(app: () => Pick<typeof commands, "appSet
 			if (!text(title, 120) || !text(artist, 120, 0) || !text(album, 120, 0) || tags.length > 16 || !tags.every(tag => text(tag, 32))) throw fail("VALIDATION_ERROR");
 			Object.assign(found, { title, artist, album, tags: [...tags] });
 			return structuredClone(found);
+		},
+		musicRevealTrackV1: async trackId => {
+			const found = track(trackId);
+			if (found.source.kind !== "local_file" && found.source.kind !== "local_folder_file") throw fail("VALIDATION_ERROR");
+			if (!found.available) throw fail("MUSIC_NOT_FOUND");
+			return null;
 		},
 		musicTrackRemoveV1: async trackId => {
 			track(trackId);

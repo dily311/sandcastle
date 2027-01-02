@@ -11,7 +11,7 @@
 	import { useApp } from "$/app/state.svelte";
 	import { freshBlock, FIRST_WORDS } from "$/app/side/presets";
 	import { scriptsOf } from "$/app/side/regexes";
-	import { t, language } from "$/i18n/index.svelte";
+	import { t } from "$/i18n/index.svelte";
 	import Badge from "$/ui/Badge.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
@@ -25,7 +25,6 @@
 	import PickBar from "$/ui/PickBar.svelte";
 	import { showError } from "$/ui/notices.svelte";
 	import Switch from "$/ui/Switch.svelte";
-	import { ago } from "$/ui/time";
 	import { bringWritings, documentOf, fileOf, scriptOf, writingFiles } from "./writings";
 	import ItemPage from "./ItemPage.svelte";
 
@@ -132,24 +131,24 @@
 		{#if shown.length}
 			<ul class={lore ? "book-list" : layout} class:sc-rows={!lore && layout === "list"} style:--width-tile={shape.tile} aria-label={t(`library.${plain(kind)}`)}>
 				{#each shown as i (i.id)}
-					{#if lore}
-						{@const count = sizeOf(i)}
+					{#if plainly}
 						{@const selected = Boolean(picked?.has(i.id))}
 						<li class="book-row" class:off={!i.enabled} class:picked={selected} class:current={split && i.id === id}>
 							{#if picked}
 								<span class="book-check" class:checked={selected} aria-hidden="true">{selected ? "✓" : ""}</span>
-							{:else}
+							{:else if lore}
 								<span class="book-icon" aria-hidden="true"><Icon name="world" /></span>
 							{/if}
 							<button type="button" class="book-main" aria-pressed={picked ? selected : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}>
 								<b class="book-title">{i.name}</b>
-								<span class="book-badges"><Badge>{whose(i)}</Badge></span>
 							</button>
-							<span class="book-meta">{count ? `${count} · ` : ""}{ago(Number(i.updatedAtMs), language())}</span>
 							{#if !picked}
-								<span class="ends">
-									<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />
-									<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} />
+								<span class="ends"><Menu label={t("stories.menu", { title: i.name })} items={menu(i)} /></span>
+							{/if}
+							{#if lore}<Badge>{whose(i)}</Badge>{/if}
+							{#if !picked}
+								<span class="ends trailing">
+									{#if lore}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
 									<span class="book-chev" aria-hidden="true"><Icon name="forward" small /></span>
 								</span>
 							{/if}
@@ -158,7 +157,7 @@
 						<li class:off={!i.enabled} class:picked={picked?.has(i.id)} class:current={split && i.id === id}>
 							<button type="button" aria-pressed={picked ? picked.has(i.id) : undefined} aria-current={split && i.id === id ? "page" : undefined} onclick={() => press(i)}><b>{i.name}</b>{#if (split || shape.now.words) && uses(i).length}<small>{uses(i).join(" · ")}</small>{/if}</button>
 							<small class="size">{sizeOf(i)}</small>
-							{#if !picked}<span class="ends">{#if kind !== "preset" && kind !== "document"}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
+							{#if !picked}<span class="ends">{#if kind !== "document"}<Switch label={t("side.use", { name: i.name })} checked={i.enabled} onchange={enabled => library.save(i, { enabled })} />{/if}
 							<Menu label={t("stories.menu", { title: i.name })} items={menu(i)} /></span>{/if}
 						</li>
 					{/if}
@@ -251,7 +250,7 @@
 		background-color: var(--color-tile, var(--color-card));
 		flex-direction: column;
 		align-items: stretch;
-		min-height: 7rem;
+		min-height: calc(var(--height-item) * 2 + var(--space-8));
 		padding: 0 0 var(--space-6);
 	}
 	.cards .ends {
@@ -347,8 +346,8 @@
 		overflow: hidden;
 	}
 	.book-row {
-		gap: var(--space-12);
-		padding: var(--space-12) var(--space-16);
+		gap: var(--space-4);
+		padding: var(--space-8) var(--space-12);
 	}
 	.book-row + .book-row {
 		border-top: var(--stroke-thin) solid var(--color-line);
@@ -379,8 +378,8 @@
 		border-color: var(--color-accent);
 		background-color: var(--color-accent);
 	}
-	.book-main {
-		gap: var(--space-4);
+	li > .book-main {
+		flex: 0 1 auto;
 		padding: 0;
 	}
 	.book-title {
@@ -389,17 +388,8 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
-	.book-badges {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-4);
-	}
-	.book-meta {
-		flex: none;
-		color: var(--color-text-faint);
-		font: var(--text-caption);
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
+	.trailing {
+		margin-left: auto;
 	}
 	.book-chev {
 		display: inline-flex;

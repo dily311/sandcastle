@@ -1,7 +1,7 @@
 import type { AppSettingsV1_Serialize as Settings, MessageLookV1_Serialize as MessageLook, LibraryItemV1_Serialize as Item } from "$/lib/bindings";
 import { DEFAULT_THEME } from "$/lib/design/themes";
 import { dressed } from "./appearance.svelte";
-import { readSnippets, snippetRegions, snippetStyle, type ThemeSnippet } from "./themeSnippets";
+import { readSnippets, snippetCss, type ThemeSnippet } from "./themeSnippets";
 
 /** Every color a theme decides, grouped as people look for them. */
 export const colorGroups = {
@@ -109,11 +109,7 @@ export const cssOf = (items: Pick<Item, "id" | "dataJson">[]): string =>
 				const own = Object.entries(palette).flatMap(([name, value]) => tokens[name].map(token => `--color-${token}:${value}`));
 				const over = hueNames.filter(hue => palette[hue]).map(hue => `--color-on-${hue}:${contrast(palette[hue], INK) > contrast(palette[hue], PAPER) ? INK : PAPER}`);
 				const main = ["--color-card:var(--color-sunken)", "--color-input-card:var(--color-field)"];
-				const snippets = snippetRegions.flatMap(region => {
-					const declarations = snippetStyle(theme.snippets ?? [], region, theme.snippetsEnabled === true);
-					const part = region === "message-name" ? '[data-part="message-name"]' : '[data-part="prose"] > [data-part="theme-prose"]';
-					return declarations ? [`:root${all}[data-custom-snippets] [data-part="messages"] ${part}{${declarations}}`] : [];
-				});
+				const snippets = theme.snippetsEnabled ? snippetCss(theme.snippets ?? [], all) : [];
 				return [`${all}{${[`color-scheme:${mode}`, "--color-line-strong:color-mix(in srgb,var(--color-text) 25%,var(--color-main))", "--color-switch-off:var(--color-line-strong)", ...own, ...over].join(";")}}`, `${all} [data-region="main"]{${main.join(";")}}`, ...snippets];
 			});
 		})

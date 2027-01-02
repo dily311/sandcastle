@@ -30,20 +30,28 @@
 		position: absolute;
 		z-index: var(--layer-bar);
 		right: var(--space-8);
-		bottom: calc(var(--space-6) + var(--task-status-height, 0px));
-		max-width: min(100% - var(--space-16), var(--width-dialog));
+		bottom: calc(var(--space-6) + var(--task-status-height, 0%));
+		max-width: min(var(--width-tile), calc(100% - var(--space-16)));
 	}
 	/* Beside the field for writing, and only the icon where there is no room beside it. */
 	.clear {
-		max-width: max(var(--height-control), (100% - var(--width-story)) / 2 - var(--space-16));
+		max-width: min(var(--width-tile), max(var(--height-control), (100% - var(--width-story)) / 2 - var(--space-16)));
 	}
 	.status > :global(.wide) {
+		max-width: 100%;
+		overflow: hidden;
 		gap: var(--space-6);
 		min-height: var(--height-control-small);
 		padding: 0 var(--space-8);
 		background-color: var(--color-popover);
 		color: var(--color-text-soft);
 		font: var(--text-caption);
+	}
+	.sc-truncate {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	/* Something waits for the person. */
 	.waits > :global(.wide > .icon) {

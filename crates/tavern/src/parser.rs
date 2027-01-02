@@ -211,7 +211,7 @@ pub struct Preset {
     pub top_k: Option<i32>,
     #[serde(skip_deserializing)]
     pub regex_scripts: Vec<RegexScript>,
-    /// Older library imports made a separate regex item. Their embedded copy stays dormant.
+    /// Compatibility flag for older readers. Each rule has its own disabled flag.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub regex_enabled: Option<bool>,
     /// What this preset says instead of the app's own instructions, by their name in the settings.
@@ -250,7 +250,6 @@ fn parse_preset_with(b: &[u8], read_scripts: &mut ScriptReader<'_>) -> Result<Pr
     if !v.is_object() {
         return Err(TavernError::Invalid);
     }
-    let extension_enabled = v["extensions"]["sandcastle"]["regexEnabled"].as_bool();
     let utility_prompts = utility_prompts(&mut v);
     let scripts = read_scripts(&mut v)?;
     let mut slots = vec![];
@@ -291,7 +290,7 @@ fn parse_preset_with(b: &[u8], read_scripts: &mut ScriptReader<'_>) -> Result<Pr
     let mut p: Preset = serde_json::from_value(v)?;
     p.prompt_order = slots;
     p.regex_scripts = scripts;
-    p.regex_enabled = p.regex_enabled.or(extension_enabled);
+    p.regex_enabled = (!p.regex_scripts.is_empty()).then_some(true);
     p.utility_prompts = utility_prompts;
     Ok(p)
 }

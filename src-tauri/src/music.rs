@@ -797,6 +797,51 @@ impl MusicService {
             Ok(t.clone())
         })
     }
+    #[cfg(not(target_os = "android"))]
+    fn reveal_path(&self, track: &str) -> Result<PathBuf> {
+        let source = {
+            let state = lock(&self.library);
+            let lib = state.as_ref().ok_or(MISSING)?;
+            let song = lib.tracks.iter().find(|t| t.id == track).ok_or(MISSING)?;
+            Self::source_of(lib, song)
+        };
+        // Use the same confined directory traversal and leaf checks as playback.
+        let (dir, name, parent) = crate::music_protocol::local_place(&self.data_dir, &source).map_err(|status| match status {
+            403 => INVALID,
+            404 => MISSING,
+            _ => IO,
+        })?;
+        mime(name).ok_or(INVALID)?;
+        dir.open_file_read(name).map_err(|_| MISSING)?;
+        Ok(parent.join(name))
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn reveal_track(&self, _track: &str) -> Result<()> {
+        Err("MUSIC_UNSUPPORTED")
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn reveal_track(&self, track: &str) -> Result<()> {
+        use std::process::Command;
+        let path = self.reveal_path(track)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let path = path.to_str().ok_or(INVALID)?;
+            let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+            if !Path::new(path).is_absolute() || path.contains('"') || path.chars().any(char::is_control) {
+                return Err(INVALID);
+            }
+            Command::new("explorer.exe").raw_arg(format!(r#"/select,"{path}""#)).spawn().map_err(|_| IO)?;
+        }
+        #[cfg(target_os = "macos")]
+        Command::new("open").arg("-R").arg(path).spawn().map_err(|_| IO)?;
+        #[cfg(not(any(windows, target_os = "macos")))]
+        Command::new("xdg-open").arg(path.parent().ok_or(INVALID)?).spawn().map_err(|_| IO)?;
+        Ok(())
+    }
+
     pub fn remove_track(&self, track: &str) -> Result<()> {
         self.change(|lib| {
             lib.retain(|t| t.id != track);
@@ -1224,6 +1269,32 @@ mod tests {
         let next = MusicService::new_unloaded(data);
         next.activate_after_lock().unwrap();
         assert_eq!(next.get().unwrap().tracks[0].id, t.id);
+    }
+    #[test]
+    #[cfg(not(target_os = "android"))]
+    fn reveal_resolves_only_existing_local_tracks() {
+        let (_tmp, _guard, m, songs) = fixture();
+        fs::create_dir(songs.join("앨범")).unwrap();
+        let path = songs.join("앨범/one, two.mp3");
+        fs::write(&path, b"music").unwrap();
+        let raw = path.display().to_string();
+        let direct = m.add_local(vec![raw.clone()]).unwrap().remove(0);
+        let folder = m.add_folder(songs.display().to_string(), true).unwrap();
+        let scanned = m
+            .rescan(&folder.id)
+            .unwrap()
+            .tracks
+            .into_iter()
+            .find(|t| matches!(t.source, LocalFolderFile { .. }))
+            .unwrap();
+        for track in [&direct, &scanned] {
+            assert_eq!(m.reveal_path(&track.id).unwrap(), path.canonicalize().unwrap());
+        }
+        assert_eq!(m.reveal_path(&raw).unwrap_err(), MISSING);
+        let youtube = m.add_youtube("https://youtu.be/abcdefghijk".into(), None).unwrap();
+        assert_eq!(m.reveal_path(&youtube.id).unwrap_err(), INVALID);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(m.reveal_path(&direct.id).unwrap_err(), MISSING);
     }
     #[test]
     fn recursive_identity_cancellation_missing_and_revocation() {

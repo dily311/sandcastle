@@ -229,6 +229,12 @@ pub async fn music_track_art_set_v1(state: State<'_, AppState>, track_id: String
 
 #[tauri::command]
 #[specta::specta]
+pub async fn music_reveal_track_v1(state: State<'_, AppState>, track_id: String) -> Result<(), IpcErrorV1> {
+    run(&state, move |m| m.reveal_track(&track_id)).await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn music_track_remove_v1(state: State<'_, AppState>, track_id: String) -> Result<(), IpcErrorV1> {
     run(&state, move |m| m.remove_track(&track_id)).await
 }

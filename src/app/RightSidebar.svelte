@@ -149,7 +149,8 @@
 	}
 	/* Its end can be scrolled out from under the name of the song. */
 	.content:has(~ :global(.status)) {
-		padding-bottom: calc(var(--height-control-small) + var(--space-12));
+		padding-bottom: calc(var(--height-control-small) + var(--space-24));
+		scroll-padding-bottom: calc(var(--height-control-small) + var(--space-24));
 	}
 	.content::-webkit-scrollbar {
 		width: var(--space-10);
