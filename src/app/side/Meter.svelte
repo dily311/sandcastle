@@ -34,7 +34,19 @@
 		return () => clearInterval(timer);
 	});
 	const cache = $derived(judge(caches, preview, now));
-	const reason = (one: Verdict["reasons"][number]) => t(one.key, Object.fromEntries(Object.entries(one.values ?? {}).map(([name, value]) => [name, n(value)])));
+	const formatMinutes = (minutes: number) => {
+		const ko = language() === "ko";
+		if (minutes >= 1440) {
+			const days = Math.round(minutes / 1440);
+			return ko ? `${n(days)}일` : `${n(days)} ${days === 1 ? "day" : "days"}`;
+		}
+		if (minutes >= 60) {
+			const hours = Math.round(minutes / 60);
+			return ko ? `${n(hours)}시간` : `${n(hours)} ${hours === 1 ? "hour" : "hours"}`;
+		}
+		return ko ? `${n(minutes)}분` : `${n(minutes)} ${minutes === 1 ? "minute" : "minutes"}`;
+	};
+	const reason = (one: Verdict["reasons"][number]) => t(one.key, Object.fromEntries(Object.entries(one.values ?? {}).map(([name, value]) => [name, name === "minutes" ? formatMinutes(value) : n(value)])));
 </script>
 
 <div class="meter">

@@ -68,13 +68,16 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: var(--space-8);
-		margin: 0 calc(-1 * var(--bleed-icon));
 		padding-bottom: var(--space-16);
+	}
+	.bar > :global(button:first-child) {
+		margin-left: calc(-1 * var(--bleed-icon));
 	}
 	h1 { font: var(--text-page); overflow-wrap: anywhere; min-width: 0; }
 	.bar span {
 		display: flex;
 		gap: var(--space-4);
+		margin-right: calc(-1 * var(--bleed-icon));
 		margin-left: auto;
 	}
 	.bar :global([aria-pressed="true"]) {

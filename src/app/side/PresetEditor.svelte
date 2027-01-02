@@ -116,6 +116,23 @@
 <PresetPrompts bind:overrides />
 
 <style>
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-8);
+	}
+	section + section {
+		margin-top: var(--space-16);
+		padding-top: var(--space-16);
+		border-top: var(--stroke-thin) solid var(--color-line);
+	}
+	h2 {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-8);
+		font: var(--text-body-strong);
+	}
 	h2 > :global(button) {
 		font: var(--text-body);
 	}

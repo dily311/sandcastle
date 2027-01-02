@@ -17,7 +17,7 @@
 
 <section>
 	<details class="all">
-	<summary><h2>{t("preset.prompts")}</h2></summary>
+	<summary><Icon name="forward" small /><h2>{t("preset.prompts")}</h2></summary>
 	<p class="note">{t("preset.promptsHelp")}</p>
 	{#each groups as { title, names, switched } (title)}
 		<h3>{t(title)}</h3>
@@ -41,11 +41,17 @@
 </section>
 
 <style>
+	section {
+		margin-top: var(--space-16);
+		padding-top: var(--space-16);
+		border-top: var(--stroke-thin) solid var(--color-line);
+	}
 	.all > summary {
 		cursor: pointer;
 	}
 	.all > summary > h2 {
 		display: inline;
+		font: var(--text-body-strong);
 	}
 	h3 {
 		margin-top: var(--space-8);

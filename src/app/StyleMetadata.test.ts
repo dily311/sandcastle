@@ -17,6 +17,8 @@ it("그림 메타데이터와 Vibe 이미지를 별개로 보관하며 생성에
 	const shown = render(App, { transport });
 	await fireEvent.click(await screen.findByRole("button", { name: "그림체 관리" }));
 	await fireEvent.click(await screen.findByRole("button", { name: "새 그림체" }));
+	const advanced = (await screen.findByText("고급 설정 · NovelAI")).closest("details")!;
+	if (!advanced.open) await fireEvent.click(advanced.querySelector("summary")!);
 	const choose = (file: File) => vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
 		Object.defineProperty(this, "files", { value: [file] });
 		this.dispatchEvent(new Event("change"));

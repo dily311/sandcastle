@@ -20,16 +20,22 @@
 	}
 	select {
 		flex: 1;
+		-webkit-appearance: none;
 		appearance: none;
 		min-width: var(--width-tile);
 		max-width: 100%;
+		height: var(--height-pick, var(--height-property));
 		min-height: var(--height-pick, var(--height-property));
 		padding: 0 var(--space-28) 0 var(--space-10);
 		border: 0;
 		border-radius: var(--radius-control);
 		color: inherit;
 		font: inherit;
+		line-height: var(--height-pick, var(--height-property));
 		text-overflow: ellipsis;
+	}
+	select::picker-icon {
+		display: none;
 	}
 	option {
 		background-color: var(--color-popover);

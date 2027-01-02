@@ -190,11 +190,12 @@
 	.value > :global(.icon) { margin-inline-start: auto; color: var(--color-text-faint); }
 	.date { padding-inline: var(--space-6); }
 	.chip { background: var(--color-sunken); border-radius: var(--radius-small); padding: var(--space-2) var(--space-6); max-width: 100%; overflow-wrap: anywhere; }
-	.docs { min-width: 0; display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; }
+	.docs { min-width: 0; min-height: var(--height-control); display: flex; flex-wrap: wrap; gap: var(--space-4); align-items: center; padding-block: var(--space-2); }
 	.doc { min-width: 0; max-width: 100%; display: inline-flex; align-items: center; background: var(--color-sunken); border-radius: var(--radius-control); }
 	.link { display: inline-flex; align-items: center; gap: var(--space-4); min-width: 0; padding-inline: var(--space-6); text-align: start; overflow-wrap: anywhere; }
-	.empty { color: var(--color-text-faint); padding-inline: var(--space-4); }
-	.custom { display: flex; min-width: 0; align-items: center; gap: var(--space-4); }
+	.empty { color: var(--color-text-faint); }
+	.docs > .empty { padding-inline: var(--space-6); }
+	.custom { display: flex; min-width: 0; align-items: center; gap: var(--space-4); margin-inline-end: calc(-1 * var(--bleed-icon)); }
 	.custom .value { flex: 1; }
 	.description { align-items: flex-start; }
 	.description-text { display: block; }
@@ -204,7 +205,7 @@
 	.toggle { color: var(--color-text-soft); text-decoration: underline; font: inherit; }
 	.tag-editor { min-width: 0; }
 	.imported { color: var(--color-text-soft); }
-	.add { align-self: start; display: flex; align-items: center; gap: var(--space-6); min-height: var(--height-control); color: var(--color-text-soft); padding-inline: var(--space-6); border-radius: var(--radius-control); }
+	.add { align-self: start; display: flex; align-items: center; gap: var(--space-6); min-height: var(--height-control); margin-inline-start: calc(-1 * var(--space-6)); color: var(--color-text-soft); padding-inline: var(--space-6); border-radius: var(--radius-control); }
 	.form { display: flex; flex-direction: column; gap: var(--space-8); min-width: 0; padding: var(--space-6); border-radius: var(--radius-control); background: var(--color-sunken); }
 	.actions { display: flex; justify-content: flex-end; gap: var(--space-8); }
 </style>

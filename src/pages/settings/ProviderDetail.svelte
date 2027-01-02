@@ -95,7 +95,7 @@
 			</div>
 		{/if}
 	</Group>
-	<Group title={t("providers.details")}>
+	<Group>
 		<Row field label={t("providers.name")}>
 			<TextField bare label={t("providers.name")} bind:value={name} maxlength={80} onchange={() => (name.trim() ? attempt(() => app.providers.save(profile, { name: name.trim() })) : (name = profile.name))} />
 		</Row>

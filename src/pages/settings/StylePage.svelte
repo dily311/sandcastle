@@ -15,6 +15,7 @@
 	import ImageViewer from "$/ui/ImageViewer.svelte";
 	import Picture from "$/ui/Picture.svelte";
 	import TextField from "$/ui/TextField.svelte";
+	import Fold from "./Fold.svelte";
 	import Section from "./Section.svelte";
 
 	/** One style. While it is worn, a change of its words is a change of what is drawn with. */
@@ -102,25 +103,6 @@
 	<TextField label={t("media.style")} rows={4} placeholder={t("media.stylePlaceholder")} bind:value={text} />
 	<TextField label={t("media.negative")} rows={2} bind:value={negative} />
 	<div class="examples">
-		<h3>{t("styles.metadata")}</h3>
-		<p>{t("styles.metadataHelp")}</p>
-		{#if metadataStatus && metadataStatus !== "found"}<p role="status">{t("styles.metadata." + metadataStatus as "styles.metadata.missing" | "styles.metadata.unsupported" | "styles.metadata.invalid")}</p>{/if}
-		{#if metadata.length}
-			<dl aria-label={t("styles.metadata")}>
-				{#each metadata as field (field.key)}
-					<dt>{t("styles.metadataField." + field.key as "styles.metadataField.prompt")}</dt><dd>{field.text}</dd>
-				{/each}
-			</dl>
-		{/if}
-		<div class="tools"><Button disabled={reading} onclick={inspect}>{t(reading ? "people.importing" : "styles.readMetadata")}</Button>{#if metadata.length}<Button onclick={() => { metadata = []; metadataStatus = null; }}>{t("styles.clearMetadata")}</Button>{/if}</div>
-	</div>
-	<div class="examples">
-		<h3>{t("styles.vibe")}</h3>
-		<p>{t("styles.vibeHelp")}</p>
-		{#if vibePicture}<div class="vibe"><Picture sha256={vibePicture} thumbnail /></div>{/if}
-		<div class="tools"><Button disabled={registering} onclick={registerVibe}>{t(registering ? "people.importing" : vibePicture ? "styles.changeVibe" : "styles.registerVibe")}</Button>{#if vibePicture}<Button onclick={() => (vibePicture = null)}>{t("styles.removeVibe")}</Button>{/if}</div>
-	</div>
-	<div class="examples">
 		<h3>{t("styles.examples")}</h3>
 		<p>{t("styles.examplesHelp")}</p>
 		{#if pictures.length}
@@ -135,6 +117,29 @@
 		{/if}
 		<div><Button disabled={busy} onclick={() => add()}><Icon name="plus" small />{t(busy ? "people.importing" : "styles.addPicture")}</Button></div>
 	</div>
+	<Fold title={t("settings.advancedOf", { name: "NovelAI" })} open={Boolean(start.metadata?.length || start.vibePicture)}>
+		<div class="nai">
+			<div class="examples">
+				<h3>{t("styles.metadata")}</h3>
+				<p>{t("styles.metadataHelp")}</p>
+				{#if metadataStatus && metadataStatus !== "found"}<p role="status">{t("styles.metadata." + metadataStatus as "styles.metadata.missing" | "styles.metadata.unsupported" | "styles.metadata.invalid")}</p>{/if}
+				{#if metadata.length}
+					<dl aria-label={t("styles.metadata")}>
+						{#each metadata as field (field.key)}
+							<dt>{t("styles.metadataField." + field.key as "styles.metadataField.prompt")}</dt><dd>{field.text}</dd>
+						{/each}
+					</dl>
+				{/if}
+				<div class="tools"><Button disabled={reading} onclick={inspect}>{t(reading ? "people.importing" : "styles.readMetadata")}</Button>{#if metadata.length}<Button onclick={() => { metadata = []; metadataStatus = null; }}>{t("styles.clearMetadata")}</Button>{/if}</div>
+			</div>
+			<div class="examples">
+				<h3>{t("styles.vibe")}</h3>
+				<p>{t("styles.vibeHelp")}</p>
+				{#if vibePicture}<div class="vibe"><Picture sha256={vibePicture} thumbnail /></div>{/if}
+				<div class="tools"><Button disabled={registering} onclick={registerVibe}>{t(registering ? "people.importing" : vibePicture ? "styles.changeVibe" : "styles.registerVibe")}</Button>{#if vibePicture}<Button onclick={() => (vibePicture = null)}>{t("styles.removeVibe")}</Button>{/if}</div>
+			</div>
+		</div>
+	</Fold>
 </Section>
 {#if large !== null && pictures[large]}<ImageViewer shot={{ sha256: pictures[large], label: item.name }} at={large} total={pictures.length} onstep={by => (large = (large! + by + pictures.length) % pictures.length)} onclose={() => (large = null)} />{/if}
 {#if removing}
@@ -145,6 +150,12 @@
 {/if}
 
 <style>
+	.nai {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-16);
+		padding-top: var(--space-8);
+	}
 	.examples {
 		display: flex;
 		flex-direction: column;

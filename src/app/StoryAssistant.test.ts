@@ -33,7 +33,7 @@ async function openAssistant(memoryOff = false, live = false) {
 	await fireEvent.click(await side.findByRole("button", { name: "이야기 도우미" }));
 	const main = within(screen.getByRole("main"));
 	if (!live) {
-		await fireEvent.input(await main.findByLabelText("기준 메시지 번호(seq) 입력"), { target: { value: seq } });
+		await fireEvent.input(await main.findByLabelText("기준 메시지 번호 입력"), { target: { value: seq } });
 		await fireEvent.click(main.getByRole("button", { name: "기준 설정" }));
 	}
 	const query = main.getByLabelText("궁금한 내용이나 찾을 단어를 입력하세요");
@@ -85,7 +85,7 @@ it("기억 모델 없이 원문만 찾고 출처를 보는 중에 분기를 바�
 
 it("도우미 진입 시 화면에서 읽고 있는 장면까지만 찾는다", async () => {
 	const { seq, main, search, find } = await openAssistant(false, true);
-	expect(main.queryByLabelText("기준 메시지 번호(seq) 입력")).toBeNull();
+	expect(main.queryByLabelText("기준 메시지 번호 입력")).toBeNull();
 	await find();
 	await main.findByRole("button", { name: "원문 보기" });
 	expect(search.mock.calls[0][0].cutoffSeq).toBe(seq);
