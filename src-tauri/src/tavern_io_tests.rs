@@ -1277,3 +1277,336 @@ async fn standalone_replacement_checks_exact_source_and_stale_target_and_keeps_o
     })
     .await;
 }
+
+#[tokio::test]
+async fn repeated_jsonl_and_archive_replacements_preserve_branches_phone_memories_and_relations() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let raw = |body: &str, send_date: &str| {
+        format!(
+            "{}\n{}",
+            json!({"user_name":"Reader","character_name":"Aria"}),
+            json!({"name":"Reader","is_user":true,"mes":body,"send_date":send_date})
+        )
+    };
+    let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
+    let v1_log = checked_chat_source(raw("Turn v1", "2024-05-01T12:00:00Z").as_bytes(), None).unwrap().1;
+    let v1 = store
+        .db
+        .execute_write(move |tx| {
+            import_new_chat(
+                tx,
+                hook.as_ref(),
+                v1_log,
+                NewChatTarget {
+                    title: Some("Talk".into()),
+                    persona_id: None,
+                    character_id: None,
+                    channel: "scene".into(),
+                    source_owner: None,
+                },
+                &data_dir,
+            )
+        })
+        .await
+        .unwrap()
+        .story_id;
+    let (persona, character) = read(&store, {
+        let v1 = v1.clone();
+        move |tx| {
+            Ok((
+                s::story(tx, &v1)?.persona_id.unwrap(),
+                s::non_persona_cast(tx, &v1)?.into_iter().next().unwrap(),
+            ))
+        }
+    })
+    .await;
+    let dm_channel = s::canonical_pair_channel("dm", &persona, &character).unwrap();
+    let fork_id = store
+        .db
+        .execute_write({
+            let v1 = v1.clone();
+            let persona = persona.clone();
+            let character = character.clone();
+            let dm_channel = dm_channel.clone();
+            move |tx| {
+                s::append_event(
+                    tx,
+                    s::AppendEventInput {
+                        story_id: v1.clone(),
+                        uid: None,
+                        channel: "scene".into(),
+                        kind: "chapter".into(),
+                        actor_id: None,
+                        place: None,
+                        body: "Chapter 1".into(),
+                        audience_ids: vec![persona.clone(), character.clone()],
+                        at_ms: None,
+                        meta_json: None,
+                    },
+                )?;
+                s::append_event(
+                    tx,
+                    s::AppendEventInput {
+                        story_id: v1.clone(),
+                        uid: None,
+                        channel: dm_channel,
+                        kind: "talk".into(),
+                        actor_id: Some(character.clone()),
+                        place: None,
+                        body: "Phone note on v1".into(),
+                        audience_ids: vec![persona.clone(), character.clone()],
+                        at_ms: None,
+                        meta_json: None,
+                    },
+                )?;
+                memory_core::upsert_world_fact(
+                    tx,
+                    memory_core::UpsertWorldFactInput {
+                        story_id: v1.clone(),
+                        kind: "place".into(),
+                        fact_key: "harbor".into(),
+                        title: "Harbor".into(),
+                        detail: "Met at pier 7".into(),
+                        status: None,
+                        origin_seq: Some(1),
+                        story_date: None,
+                        volatile: None,
+                        witness_ids: Some(vec![persona.clone(), character.clone()]),
+                    },
+                )?;
+                memory_core::upsert_character_memory(
+                    tx,
+                    memory_core::CharacterMemoryInput {
+                        story_id: v1.clone(),
+                        owner_id: character.clone(),
+                        topic_key: "trust".into(),
+                        summary: "Reader kept the promise".into(),
+                        emotion: "trust".into(),
+                        tension: "calm".into(),
+                        story_date: String::new(),
+                        origin_seq: Some(1),
+                        is_private: false,
+                    },
+                )?;
+                Ok(s::fork_story(tx, &v1, None, "Side branch")?.id)
+            }
+        })
+        .await
+        .unwrap();
+
+    let replace_with = |body: &str, send_date: &str, selected: TavernImportConflictV1| {
+        let target = NewChatTarget {
+            title: Some("Talk".into()),
+            persona_id: Some(persona.clone()),
+            character_id: Some(character.clone()),
+            channel: "scene".into(),
+            source_owner: None,
+        };
+        let hook = store.hook.clone();
+        let data_dir = store.data_dir.clone();
+        let log = checked_chat_source(raw(body, send_date).as_bytes(), None).unwrap().1;
+        store
+            .db
+            .execute_write(move |tx| replace_chat(tx, hook.as_ref(), log, target, &data_dir, selected))
+    };
+
+    let first_matches = read(&store, |tx| preview_chat_replacement(tx, "Talk")).await;
+    assert_eq!(first_matches.len(), 1);
+    assert_eq!(first_matches[0].id, v1);
+    let v2 = replace_with("Turn v2", "2024-05-02T12:00:00Z", first_matches[0].clone())
+        .await
+        .unwrap()
+        .story_id;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let second_matches = read(&store, |tx| preview_chat_replacement(tx, "Talk")).await;
+    assert_eq!(second_matches.len(), 1);
+    assert_eq!(second_matches[0].id, v2);
+    let v3 = replace_with("Turn v3", "2024-05-03T12:00:00Z", second_matches[0].clone())
+        .await
+        .unwrap()
+        .story_id;
+
+    assert_ne!(v1, v2);
+    assert_ne!(v2, v3);
+    assert_ne!(v1, v3);
+    read(&store, {
+        let v1 = v1.clone();
+        let v2 = v2.clone();
+        let v3 = v3.clone();
+        let fork_id = fork_id.clone();
+        let viewers = vec![persona.clone(), character.clone()];
+        let dm_channel = dm_channel.clone();
+        move |tx| {
+            let s1 = s::story(tx, &v1)?;
+            let s2 = s::story(tx, &v2)?;
+            let s3 = s::story(tx, &v3)?;
+            let fork = s::story(tx, &fork_id)?;
+            assert_eq!(s1.deleted_at_ms, None);
+            assert_eq!(s2.deleted_at_ms, None);
+            assert_eq!(s3.deleted_at_ms, None);
+            assert!(s1.title.starts_with("Talk (Previous version "));
+            assert!(s2.title.starts_with("Talk (Previous version "));
+            assert_ne!(s1.title, s2.title);
+            assert_eq!(s3.title, "Talk");
+            assert_eq!(fork.parent_id.as_deref(), Some(v1.as_str()));
+            let v1_scene = s::timeline(tx, &v1, Some("scene"), &[], 10)?.events;
+            assert!(v1_scene.iter().any(|e| e.kind == "chapter" && e.body == "Chapter 1"));
+            let v1_phone = s::timeline(tx, &v1, Some(&dm_channel), &[], 10)?.events;
+            assert_eq!(v1_phone.len(), 1);
+            assert_eq!(v1_phone[0].body, "Phone note on v1");
+            let v1_mem = memory_core::list_memories(tx, &v1, &viewers, true, false)?;
+            assert_eq!(v1_mem.world_facts.len(), 1);
+            assert_eq!(v1_mem.character_memories.len(), 1);
+            let v2_scene = s::timeline(tx, &v2, Some("scene"), &[], 10)?.events;
+            assert_eq!(v2_scene[0].body, "Turn v2");
+            assert_eq!(v2_scene[0].real_at_ms, 1714651200000);
+            let v3_scene = s::timeline(tx, &v3, Some("scene"), &[], 10)?.events;
+            assert_eq!(v3_scene[0].body, "Turn v3");
+            assert_eq!(v3_scene[0].real_at_ms, 1714737600000);
+            Ok(())
+        }
+    })
+    .await;
+
+    // Repeated ZIP archive replacement with fingerprint rollback and prior phone/branch preservation.
+    let card = json!({"name":"Aria","description":"Plain card"}).to_string();
+    let zip = dir.path().join("repeated.zip");
+    let trip1 = raw("Trip v1", "2024-06-01T09:00:00Z");
+    zip_at(&zip, &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Trip.jsonl", trip1.as_bytes())]);
+    let a1 = blocking(&store, {
+        let zip = zip.clone();
+        move |st| {
+            let preview = preview_archive(st, &zip)?;
+            let choices = preview
+                .collisions
+                .iter()
+                .map(|row| TavernArchiveDecisionV1 {
+                    key: row.key.clone(),
+                    action: if row.kind == "persona_fallback" {
+                        TavernArchiveActionV1::Reuse
+                    } else {
+                        TavernArchiveActionV1::Overwrite
+                    },
+                    target: row.matches.first().cloned(),
+                })
+                .collect();
+            import_archive_checked(st, &zip, &preview.fingerprint, choices, &quiet)
+        }
+    })
+    .await
+    .unwrap()
+    .created_story_ids[0]
+        .clone();
+    let a1_fork = store
+        .db
+        .execute_write({
+            let a1 = a1.clone();
+            let persona = persona.clone();
+            let character = character.clone();
+            let dm_channel = dm_channel.clone();
+            move |tx| {
+                s::append_event(
+                    tx,
+                    s::AppendEventInput {
+                        story_id: a1.clone(),
+                        uid: None,
+                        channel: dm_channel,
+                        kind: "talk".into(),
+                        actor_id: Some(character.clone()),
+                        place: None,
+                        body: "Archive phone note".into(),
+                        audience_ids: vec![persona, character],
+                        at_ms: None,
+                        meta_json: None,
+                    },
+                )?;
+                Ok(s::fork_story(tx, &a1, None, "Archive branch")?.id)
+            }
+        })
+        .await
+        .unwrap();
+
+    let trip2 = raw("Trip v2", "2024-06-02T09:00:00Z");
+    zip_at(&zip, &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Trip.jsonl", trip2.as_bytes())]);
+    let stale_preview = blocking(&store, {
+        let zip = zip.clone();
+        move |st| preview_archive(st, &zip)
+    })
+    .await
+    .unwrap();
+    let trip2_tampered = raw("Trip v2 tampered", "2024-06-02T09:00:00Z");
+    zip_at(
+        &zip,
+        &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Trip.jsonl", trip2_tampered.as_bytes())],
+    );
+    let count_before = read(&store, |tx| s::list_stories(tx, false)).await.len();
+    assert!(blocking(&store, {
+        let zip = zip.clone();
+        let fp = stale_preview.fingerprint.clone();
+        move |st| import_archive_checked(st, &zip, &fp, vec![], &quiet)
+    })
+    .await
+    .is_err());
+    assert_eq!(read(&store, |tx| s::list_stories(tx, false)).await.len(), count_before);
+
+    let replace_archive = |body: &str, send_date: &str| {
+        let zip = zip.clone();
+        let card = card.clone();
+        let content = raw(body, send_date);
+        let store = store.clone();
+        async move {
+            zip_at(
+                &zip,
+                &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Trip.jsonl", content.as_bytes())],
+            );
+            blocking(&store, move |st| {
+                let preview = preview_archive(st, &zip)?;
+                let choices = preview
+                    .collisions
+                    .iter()
+                    .map(|row| TavernArchiveDecisionV1 {
+                        key: row.key.clone(),
+                        action: if row.kind == "persona_fallback" {
+                            TavernArchiveActionV1::Reuse
+                        } else {
+                            TavernArchiveActionV1::Overwrite
+                        },
+                        target: row.matches.first().cloned(),
+                    })
+                    .collect();
+                import_archive_checked(st, &zip, &preview.fingerprint, choices, &quiet)
+            })
+            .await
+            .unwrap()
+            .created_story_ids[0]
+                .clone()
+        }
+    };
+
+    let a2 = replace_archive("Trip v2", "2024-06-02T09:00:00Z").await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let a3 = replace_archive("Trip v3", "2024-06-03T09:00:00Z").await;
+    assert_ne!(a1, a2);
+    assert_ne!(a2, a3);
+    read(&store, move |tx| {
+        let r1 = s::story(tx, &a1)?;
+        let r2 = s::story(tx, &a2)?;
+        let r3 = s::story(tx, &a3)?;
+        assert_eq!(r1.deleted_at_ms, None);
+        assert_eq!(r2.deleted_at_ms, None);
+        assert_eq!(r3.deleted_at_ms, None);
+        assert!(r1.title.starts_with("Trip (Previous version "));
+        assert!(r2.title.starts_with("Trip (Previous version "));
+        assert_ne!(r1.title, r2.title);
+        assert_eq!(r3.title, "Trip");
+        assert_eq!(s::story(tx, &a1_fork)?.parent_id.as_deref(), Some(a1.as_str()));
+        assert_eq!(s::timeline(tx, &a1, Some(&dm_channel), &[], 10)?.events[0].body, "Archive phone note");
+        let latest = s::timeline(tx, &a3, Some("scene"), &[], 10)?.events;
+        assert_eq!(latest[0].body, "Trip v3");
+        assert_eq!(latest[0].real_at_ms, 1717405200000);
+        Ok(())
+    })
+    .await;
+}
