@@ -240,6 +240,22 @@ fn add(total: &mut u32, bytes: u32) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct Budget {
+    total: u32,
+    png: std::collections::HashMap<Asset, bool>,
+}
+impl Budget {
+    fn record(&mut self, item: Info) -> Result<bool> {
+        let png = item.mime_type == "image/png";
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.png.entry(item.asset) {
+            add(&mut self.total, item.decoded_bytes)?;
+            entry.insert(png);
+        }
+        Ok(png)
+    }
+}
+
 pub async fn validate_character(state: &AppState, id: &str) -> Result<()> {
     if id.is_empty() || id.len() > 512 {
         return Err(fail("SHIMEJI_CHARACTER"));
@@ -264,10 +280,10 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
     if ![0.75, 1., 1.25, 1.5].contains(&s.scale) || s.placement.monitor_key.len() > 512 || s.character_id.len() > 512 {
         return Err(fail(INVALID));
     }
-    let mut total = 0;
+    let mut budget = Budget::default();
     if let Some(asset) = s.sprites.still.clone() {
         if let Ok(item) = read(state, asset).await {
-            add(&mut total, item.decoded_bytes)?
+            budget.record(item)?;
         }
     }
     for slot in [&s.sprites.walk, &s.sprites.sit, &s.sprites.sleep] {
@@ -278,19 +294,21 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
             if frame.duration_ms.is_some_and(|ms| !(42..=60000).contains(&ms)) {
                 return Err(fail(INVALID));
             }
-            let item = match read(state, frame.asset.clone()).await {
-                Ok(item) => item,
-                Err(e) if e.code == "SHIMEJI_MISSING" || e.code == INVALID => continue,
-                Err(e) => return Err(e),
+            let png = match budget.png.get(&frame.asset) {
+                Some(&png) => png,
+                None => match read(state, frame.asset.clone()).await {
+                    Ok(item) => budget.record(item)?,
+                    Err(e) if e.code == "SHIMEJI_MISSING" || e.code == INVALID => continue,
+                    Err(e) => return Err(e),
+                },
             };
-            if slot.frames.len() > 1 && item.mime_type != "image/png" {
+            if slot.frames.len() > 1 && !png {
                 return Err(fail(INVALID));
             }
-            add(&mut total, item.decoded_bytes)?;
         }
     }
     if s.enabled {
-        if total == 0 {
+        if budget.total == 0 {
             return Err(fail("SHIMEJI_NO_VALID_ASSET"));
         }
         if !s.character_id.is_empty() {
@@ -303,6 +321,20 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_reference_costs_once_and_retains_format() {
+        let mut budget = Budget::default();
+        let item = Info {
+            asset: Asset::BlobRef { sha256: "a".repeat(64) },
+            mime_type: "image/gif".into(),
+            decoded_bytes: MAX,
+            frames: 12,
+            data_b64: String::new(),
+        };
+        assert!(!budget.record(item.clone()).unwrap());
+        assert!(!budget.record(item).unwrap());
+        assert_eq!(budget.total, MAX);
+    }
     #[test]
     fn formats_and_limits() {
         let img = image::RgbaImage::new(4, 8);

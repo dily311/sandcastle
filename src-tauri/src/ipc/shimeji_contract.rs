@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
 #[serde(tag = "source", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ShimejiAssetRefV1 {
     BlobRef { sha256: String },
@@ -122,9 +122,36 @@ pub struct ShimejiAssetInfoV1 {
     pub data_b64: String,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ShimejiMotionV1 {
+    #[default]
+    Grounded,
+    Falling,
+    Dragging,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ShimejiIntentV1 {
+    Left,
+    Right,
+    Rest,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiPhysicsViewV1 {
+    pub motion: ShimejiMotionV1,
+    pub perched: bool,
+    pub layout_seq: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiWidgetViewV1 {
+    #[serde(default)]
+    pub physics: ShimejiPhysicsViewV1,
     pub layout: ShimejiWidgetLayoutV1,
     pub menu_side: Option<ShimejiMenuSideV1>,
     pub sprites: ShimejiSpritesV1,
@@ -167,6 +194,8 @@ pub struct ShimejiWidgetLayoutV1 {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiWidgetActionResultV1 {
+    #[serde(default)]
+    pub physics: ShimejiPhysicsViewV1,
     pub handled: bool,
     pub turned: bool,
     pub layout: Option<ShimejiWidgetLayoutV1>,
@@ -177,6 +206,8 @@ pub enum ShimejiWidgetActionV1 {
     OpenMenu,
     CloseMenu,
     Step { delta: f64 },
+    Tick { intent: ShimejiIntentV1 },
+    CancelDrag,
     DragStart,
     DragMove,
     Drop,

@@ -1,6 +1,7 @@
 import type { ShimejiSpritesV1_Serialize as Sprites, ShimejiAssetRefV1 as Asset } from "$/lib/bindings";
 
 export type Pose = "walk" | "sit" | "sleep";
+export type VisualPose = Pose | "fall";
 export const poses: Pose[] = ["walk", "sit", "sleep"];
 export const scales = [0.75, 1, 1.25, 1.5];
 export const keyOf = (asset: Asset) => asset.source + ":" + asset.sha256;
@@ -18,20 +19,26 @@ export function advance(pose: Pose, elapsed: number, duration: number, random = 
 	return "walk";
 }
 
-export function choose(s: Sprites, pose: Pose, reduced: boolean, available: (asset: Asset) => boolean) {
-	const slot = s[pose];
-	if (!reduced && slot.frames.length && slot.frames.every(f => available(f.asset))) return slot;
+export function choose(s: Sprites, pose: VisualPose, reduced: boolean, available: (asset: Asset) => boolean) {
+	if (!reduced && pose !== "fall") {
+		const slot = s[pose];
+		const frames = slot.frames.filter(f => available(f.asset));
+		if (frames.length) return { ...slot, frames, frozen: false };
+	}
 	const still = s.still && available(s.still) ? s.still : null;
-	const sitting = s.sit.frames[0]?.asset;
-	const seated = sitting && available(sitting) ? sitting : null;
-	const asset = (reduced ? still ?? seated : seated ?? still)
-		?? poses.flatMap(p => s[p].frames).find(f => available(f.asset))?.asset;
-	if (!asset) return null;
-	return {
-		...(asset === seated ? s.sit : slot), frames: [{ asset, durationMs: null }],
-		...(asset === still ? { footAnchorX: 0.5, footAnchorY: 1 } : {}),
-		loopMode: false, frozen: true,
-	};
+	const seated = s.sit.frames.find(f => available(f.asset));
+	if (still && (reduced || pose === "fall" || !seated)) {
+		return {
+			frames: [{ asset: still, durationMs: null }], fps: 12, loopMode: true,
+			footAnchorX: 0.5, footAnchorY: 1, frozen: reduced,
+		};
+	}
+	if (seated) return { ...s.sit, frames: [seated], frozen: reduced };
+	for (const slot of [s.walk, s.sleep]) {
+		const frame = slot.frames.find(f => available(f.asset));
+		if (frame) return { ...slot, frames: [frame], frozen: reduced };
+	}
+	return null;
 }
 
 export function frameAt(elapsed: number, durations: number[], loop: boolean) {

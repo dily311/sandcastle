@@ -232,6 +232,9 @@ mod tests {
             }
         }
         for label in SHIMEJI_WINDOWS {
+            let mut commands: Vec<_> = link_core::policy::COMMANDS.iter().copied().filter(|name| allowed(label, name)).collect();
+            commands.sort_unstable();
+            assert_eq!(commands, ["shimeji_widget_action_v1", "shimeji_widget_asset_v1", "shimeji_widget_state_v1"]);
             assert!(!allowed(label, "blob_get_v1"));
             assert!(!allowed(label, "shimeji_friend_asset_v1"));
         }

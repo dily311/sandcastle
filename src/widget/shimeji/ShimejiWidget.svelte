@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from "svelte";
-	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiWidgetLayoutV1 as Layout, type ShimejiWidgetRectV1 as Rect } from "$/lib/bindings";
+	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiPhysicsViewV1 as Physics, type ShimejiWidgetLayoutV1_Serialize as Layout, type ShimejiWidgetRectV1 as Rect } from "$/lib/bindings";
 	import { setLanguage, t } from "$/i18n/index.svelte";
 	import { advance, durationFor, scales, type Pose } from "./shimejiMachine";
 	import { Playback } from "./playback";
@@ -9,26 +9,44 @@
 	let layout = $state<Layout | null>(null), envelope = $state(false);
 	let menu = $derived(layout?.menuSide ?? null);
 	let scale = $state(1);
-	let layoutRequest = 0;
+	let physics: Physics = { motion: "grounded", perched: false, layoutSeq: -1 };
 	let menuChanging = false;
-	let dragging = $state(false);
+	let pointer: number | null = null;
+	let finishing = false, moveQueued = false;
 	let pose: Pose = "walk";
 	let duration = durationFor(pose);
-	let since = performance.now(), previous = since, facing = -1;
-	let playing: Playback | undefined;
+	let since = performance.now(), facing = -1;
+	let playing: Playback | undefined, loading: Playback | undefined;
 	let reduced = false, disposed = false;
 	let revision = -1, cycle = 0;
-	let moving = false;
+	let attemptRevision = -1, attempts = 0;
 	let timer: number, refreshTimer: number;
-	const motion = matchMedia("(prefers-reduced-motion: reduce)");
-	async function send(action: Action) {
-		const asked = ++layoutRequest;
-		try {
-			const result = await commands.shimejiWidgetActionV1(action);
-			if (asked === layoutRequest && !disposed) layout = result.layout;
-			if (result.handled && action.kind === "setScale" && action.scale !== null) scale = action.scale;
-			return result;
-		} catch { return null; }
+	let queue = Promise.resolve();
+	let replies = 0;
+
+	function applyLayout(next: Layout | null, state: Physics) {
+		if (state.layoutSeq < physics.layoutSeq) return;
+		if (physics.motion === "falling" && state.motion === "grounded") change("sit");
+		physics = state;
+		layout = next;
+	}
+
+	function send(action: Action) {
+		const task = queue.then(async () => {
+			// Native dragMove samples the cursor on receipt. Keep just one pending sample.
+			if (action.kind === "dragMove") moveQueued = false;
+			if (disposed) return null;
+			try {
+				const result = await commands.shimejiWidgetActionV1(action);
+				if (disposed) return null;
+				replies++;
+				applyLayout(result.layout, result.physics);
+				if (result.handled && action.kind === "setScale" && action.scale !== null) scale = action.scale;
+				return result;
+			} catch { return null; }
+		});
+		queue = task.then(() => {});
+		return task;
 	}
 	/** The native host and regions use physical monitor-local coordinates; percentages
 	 * keep the webview aligned with that exact layout even at mixed desktop DPI. */
@@ -43,57 +61,93 @@
 		if (next === "walk" && pose !== "walk") facing = Math.random() < 0.5 ? -1 : 1;
 		pose = next;
 		duration = durationFor(next);
-		previous = since = performance.now();
+		since = performance.now();
+	}
+
+	function paused() {
+		return disposed || pointer !== null || finishing || menu || menuChanging;
+	}
+
+	function pause() {
+		clearTimeout(timer);
+		cycle++;
 	}
 
 	async function tick(epoch: number) {
-		if (disposed || !playing || dragging || menu || menuChanging) return;
-		const now = performance.now();
-		const next = reduced ? "sit" : advance(pose, now - since, duration);
-		if (next !== pose) change(next);
-		const active = playing.draw(canvas, pose, Math.max(0, now - since), facing, reduced);
-		const delta = Math.max(0, Math.min(now - previous, 100)) * 0.045;
-		previous = now;
-		if (reduced) return;
-		if (pose === "walk" && delta && (await send({ kind: "step", delta: facing * delta }))?.turned) facing *= -1;
-		if (epoch === cycle && !disposed && !dragging && !menu && !menuChanging) timer = window.setTimeout(() => tick(epoch), active || pose === "walk" ? 42 : 500);
+		if (paused() || !playing || epoch !== cycle) return;
+		let active = false;
+		try {
+			if (physics.motion === "grounded") {
+				const next = reduced ? "sit" : advance(pose, performance.now() - since, duration);
+				if (next !== pose) change(next);
+			}
+			const intent = pose === "walk" && !reduced ? (facing < 0 ? "left" : "right") : "rest";
+			const result = await send({ kind: "tick", intent });
+			if (epoch !== cycle || paused()) return;
+			if (result?.turned) facing *= -1;
+			const visual = physics.motion === "falling" ? "fall" : pose;
+			active = playing.draw(canvas, visual, Math.max(0, performance.now() - since), facing, reduced);
+		} catch { /* A transient rendering error should only cost one frame. */ }
+		finally {
+			if (epoch === cycle && !paused()) {
+				const fast = active || pose === "walk" || physics.motion === "falling";
+				timer = window.setTimeout(() => tick(epoch), fast ? 42 : physics.perched ? 250 : 500);
+			}
+		}
 	}
 
 	function resume() {
-		clearTimeout(timer);
-		previous = performance.now();
-		void tick(++cycle);
+		pause();
+		void tick(cycle);
 	}
 
 	async function refresh() {
-		const asked = layoutRequest;
+		const before = replies;
 		try {
 			const view = await commands.shimejiWidgetStateV1();
 			if (disposed) return;
 			setLanguage(view.language);
 			envelope = view.hasEnvelope;
-			scale = view.scale ?? 1;
-			if (!menuChanging && asked === layoutRequest) {
-				const was = menu;
-				layout = view.layout;
-				if (!was && menu) clearTimeout(timer);
-				else if (was && !menu) resume();
+			// Motion can change without a region update, e.g. when releasing a drag.
+			if (!menuChanging && view.physics.layoutSeq >= physics.layoutSeq
+				&& (before === replies || view.physics.layoutSeq > physics.layoutSeq)) {
+				const was = menu, motion = physics.motion;
+				scale = view.scale ?? 1;
+				applyLayout(view.layout, view.physics);
+				if (menu) pause();
+				else if (was || motion !== physics.motion) resume();
 			}
-			const freeze = view.reducedMotion || motion.matches;
-			if (revision !== view.revision || reduced !== freeze) {
-				revision = view.revision;
+
+			const freeze = view.reducedMotion;
+			if (reduced !== freeze) {
 				reduced = freeze;
-				clearTimeout(timer);
-				playing?.close();
-				const current = new Playback(view.sprites);
-				playing = current;
-				await current.load();
-				if (!disposed && playing === current) {
-					change(freeze ? "sit" : "walk");
-					resume();
-				}
+				revision = attemptRevision = -1;
+				change(freeze ? "sit" : "walk");
 			}
-		} catch { envelope = false; }
+			if (attemptRevision !== view.revision) {
+				attemptRevision = view.revision;
+				attempts = 0;
+			}
+			if (revision === view.revision || attempts >= 3) return;
+			attempts++;
+			const current = new Playback(view.sprites);
+			loading = current;
+			try {
+				const { usable } = await current.load();
+				if (disposed || !usable) return;
+				playing?.close();
+				playing = current;
+				revision = view.revision;
+				change(freeze ? "sit" : "walk");
+				resume();
+			} finally {
+				if (playing !== current) current.close();
+				loading = undefined;
+			}
+		} catch {
+			// Keep the last working artwork, but hide stale mail.
+			envelope = false;
+		}
 		finally { if (!disposed) refreshTimer = window.setTimeout(refresh, 1000); }
 	}
 
@@ -103,30 +157,36 @@
 			disposed = true;
 			clearTimeout(timer);
 			clearTimeout(refreshTimer);
+			loading?.close();
 			playing?.close();
 		};
 	});
 
 	function grab(e: PointerEvent & { currentTarget: HTMLButtonElement }) {
-		if (e.button !== 0 || dragging || menuChanging) return;
+		if (e.button !== 0 || pointer !== null || finishing || menuChanging) return;
 		if (menu) { e.preventDefault(); void closeMenu(); return; }
 		e.currentTarget.setPointerCapture(e.pointerId);
-		clearTimeout(timer);
-		dragging = true;
+		pause();
+		pointer = e.pointerId;
 		void send({ kind: "dragStart" });
 	}
-	async function move() {
-		if (!dragging || moving) return;
-		moving = true;
-		await send({ kind: "dragMove" });
-		moving = false;
+	function move(e: PointerEvent) {
+		if (e.pointerId !== pointer || moveQueued) return;
+		moveQueued = true;
+		void send({ kind: "dragMove" });
 	}
-	function drop() {
-		if (!dragging) return;
-		dragging = false;
-		void send({ kind: "drop" });
-		change("sit");
-		resume();
+	async function finishDrag(e: PointerEvent) {
+		if (e.pointerId !== pointer) return;
+		pointer = null;
+		finishing = true;
+		try {
+			const result = await send({ kind: e.type === "pointerup" ? "drop" : "cancelDrag" });
+			if (!result || result.physics.motion === "dragging") await send({ kind: "cancelDrag" });
+		} finally {
+			finishing = false;
+			change("sit");
+			resume();
+		}
 	}
 	async function closeMenu() {
 		if (!menu || menuChanging) return;
@@ -140,10 +200,10 @@
 	}
 	async function toggleMenu(e: MouseEvent) {
 		e.preventDefault();
-		if (menuChanging || dragging) return;
+		if (menuChanging || pointer !== null || finishing) return;
 		if (menu) { await closeMenu(); return; }
 		menuChanging = true;
-		clearTimeout(timer);
+		pause();
 		try {
 			const result = await send({ kind: "openMenu" });
 			if (!result) await send({ kind: "closeMenu" });
@@ -167,7 +227,7 @@
 <div class="shell">
 	<div class="companion" style={rectStyle(layout?.sprite)}>
 		<button class="sprite" aria-label={t("shimeji.title")} oncontextmenu={toggleMenu} onpointerdown={grab}
-			onpointermove={move} onpointerup={drop} onlostpointercapture={drop} onpointercancel={drop}>
+			onpointermove={move} onpointerup={finishDrag} onlostpointercapture={finishDrag} onpointercancel={finishDrag}>
 			<canvas bind:this={canvas} width="480" height="480"></canvas>
 		</button>
 		{#if envelope}

@@ -4,13 +4,9 @@
 
 ## 시메지 (데스크톱 위젯)
 
-- **다른 이미지를 넣어도 움직이지 않는 버그 (코드 점검 확인)**:
-  - `src/widget/shimeji/ShimejiWidget.svelte:25,74`: `const freeze = view.reducedMotion || motion.matches` — Windows 시스템 설정의 "애니메이션 효과"가 꺼져 있으면(`prefers-reduced-motion: reduce`), 앱 내 `reducedMotion`이 OFF여도 강제로 `sit` 고정되고 `tick()`이 즉시 종료되어 전혀 이동하지 않음.
-  - `src/widget/shimeji/shimejiMachine.ts:21-34` 및 `src/pages/settings/ShimejiGroup.svelte:154-179`: 이미지를 `still`(기본 이미지)이나 단일 정지 이미지로만 넣으면 `walk` 슬롯이 비어 `frozen: true` 정지 프레임으로만 떨어지며, 슬롯 편집 후 하단 `저장`/`시작` 버튼을 누르기 전에는 위젯에 반영되지 않음.
-  - `src/widget/shimeji/playback.ts:38-52`: 디코딩 메모리 총량(32MB) 초과 또는 `ImageDecoder` 실패 시 오류를 삼키고 빈 프레임 `[]`을 반환해 화면/모션이 멈출 수 있음.
-  - `src-tauri/src/shimeji.rs:463-474`: 42ms 걷기 틱마다 `SetWindowRgn`을 재적용하며 실패 시 `rt.hidden = true`로 조용히 정지/숨김 처리됨.
-- **중력 및 폴더/창 위 행동 미구현**:
-  - `src-tauri/src/shimeji/placement.rs`·`shimejiMachine.ts`: 현재 `walk`/`sit`/`sleep` 3상태의 1차원 수평 이동(`rel_x`)만 존재. 드래그 후 놓았을 때(`Action::Drop`) 중력 낙하가 없어 공중에 그대로 머물며, 바탕화면 폴더 아이콘이나 열린 창 상단 테두리에 올라앉기/매달리기 행동이 미구현 상태.
+- **실기 수동 검증 남음 (코드 구현·단위 테스트 완료)**:
+  - 정지 버그 4건(OS `prefers-reduced-motion` 강제 정지, 드래그 IPC 경합/해제 누수, `ImageDecoder` 실패 시 투명화·예산 누수·재시도 잠금, `SetWindowRgn` 일시 실패 시 영구 숨김) 및 중력·열린 창 상단·바탕화면 폴더/바로가기 아이콘 착지(`physics.rs`, `occlusion.rs`, `surfaces.rs`, `ShimejiWidget.svelte`, `playback.ts`, `ShimejiGroup.svelte`) 구현과 단위 테스트(Rust 33건, 프론트엔드 41건) 완료.
+  - 실제 Windows 데스크톱 실환경 확인 항목: Windows 애니메이션 효과 OFF 상태에서 이동, 100%/150% 혼합 DPI 다중 모니터 드래그, 열린 앱 창 이동·최소화·닫기·부분 가림, 바탕화면 폴더/바로가기 아이콘 위 착지 및 Explorer 재시작 복구.
 
 ## 남은 기능·선택 확인 (P1)
 

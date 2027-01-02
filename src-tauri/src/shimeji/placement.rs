@@ -102,14 +102,12 @@ impl Area {
         let size = self.size(scale);
         Placement {
             monitor_key: self.key.clone(),
-            rel_x: ((x - self.left) as f64 / (self.width - size).max(1) as f64).clamp(0., 1.),
-            rel_y: ((y - self.top) as f64 / (self.height - size).max(1) as f64).clamp(0., 1.),
+            rel_x: ((f64::from(x) - f64::from(self.left)) / (self.width - size).max(1) as f64).clamp(0., 1.),
+            rel_y: ((f64::from(y) - f64::from(self.top)) / (self.height - size).max(1) as f64).clamp(0., 1.),
         }
     }
-    pub fn step(&self, p: &mut Placement, scale: f64, delta: f64) -> bool {
-        let distance = delta.clamp(-12., 12.) * self.dpi;
-        p.rel_x = (p.rel_x + distance / (self.width - self.size(scale)).max(1) as f64).clamp(0., 1.);
-        p.rel_x == 0. || p.rel_x == 1.
+    pub fn floor(&self) -> i32 {
+        self.top.saturating_add_unsigned(self.height)
     }
 }
 
@@ -178,9 +176,9 @@ mod tests {
             height: 1000,
             dpi: 1.5,
         };
-        let mut p = left.relative(-10, 900, 1.);
+        let p = left.relative(-10, 900, 1.);
         assert_eq!(left.position(&p, 1.), (-240, 640));
-        assert!(left.step(&mut p, 1., 3.));
+        assert_eq!(left.floor(), 880);
         let shifted = Area {
             left: -1880,
             width: 1880,

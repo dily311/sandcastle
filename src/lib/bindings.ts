@@ -4685,7 +4685,17 @@ export type ShimejiImportAssetInputV1 = {
 	dataB64: string,
 };
 
+export type ShimejiIntentV1 = "left" | "right" | "rest";
+
 export type ShimejiMenuSideV1 = "left" | "right" | "top" | "bottom" | "overlay";
+
+export type ShimejiMotionV1 = "grounded" | "falling" | "dragging";
+
+export type ShimejiPhysicsViewV1 = {
+	motion: ShimejiMotionV1,
+	perched: boolean,
+	layoutSeq: number,
+};
 
 export type ShimejiPlacementV1 = {
 	monitorKey: string,
@@ -4757,18 +4767,20 @@ export type ShimejiSpritesV1_Serialize = {
 export type ShimejiWidgetActionResultV1 = ShimejiWidgetActionResultV1_Serialize | ShimejiWidgetActionResultV1_Deserialize;
 
 export type ShimejiWidgetActionResultV1_Deserialize = {
+	physics?: ShimejiPhysicsViewV1,
 	handled: boolean,
 	turned: boolean,
 	layout?: ShimejiWidgetLayoutV1_Deserialize | null,
 };
 
 export type ShimejiWidgetActionResultV1_Serialize = {
+	physics: ShimejiPhysicsViewV1,
 	handled: boolean,
 	turned: boolean,
 	layout: ShimejiWidgetLayoutV1_Serialize | null,
 };
 
-export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
+export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "tick"; intent: ShimejiIntentV1 } | { kind: "cancelDrag" } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
 
 export type ShimejiWidgetLayoutV1 = ShimejiWidgetLayoutV1_Serialize | ShimejiWidgetLayoutV1_Deserialize;
 
@@ -4802,6 +4814,7 @@ export type ShimejiWidgetRectV1 = {
 export type ShimejiWidgetViewV1 = ShimejiWidgetViewV1_Serialize | ShimejiWidgetViewV1_Deserialize;
 
 export type ShimejiWidgetViewV1_Deserialize = {
+	physics?: ShimejiPhysicsViewV1,
 	layout: ShimejiWidgetLayoutV1_Deserialize,
 	menuSide?: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Deserialize,
@@ -4814,6 +4827,7 @@ export type ShimejiWidgetViewV1_Deserialize = {
 };
 
 export type ShimejiWidgetViewV1_Serialize = {
+	physics: ShimejiPhysicsViewV1,
 	layout: ShimejiWidgetLayoutV1_Serialize,
 	menuSide: ShimejiMenuSideV1 | null,
 	sprites: ShimejiSpritesV1_Serialize,

@@ -35,6 +35,7 @@ describe("desktop companion from the main settings route", () => {
 		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
 		await fireEvent.click(await screen.findByRole("link", { name: "데스크톱 친구" }));
 		const add = await screen.findByRole("button", { name: "친구 추가" });
+		expect(screen.queryByRole("heading", { level: 3, name: "데스크톱 친구" })).toBeNull();
 		await waitFor(() => expect(add).toBeEnabled());
 		await fireEvent.click(add);
 		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toHaveLength(1));
@@ -48,12 +49,94 @@ describe("desktop companion from the main settings route", () => {
 		});
 		await fireEvent.click(screen.getByRole("button", { name: "정지 그림 · 그림 선택" }));
 		await waitFor(() => expect(start).toBeEnabled());
-		await fireEvent.click(start);
+		const listStart = screen.getByRole("button", { name: "데스크톱 친구 1 켜기" });
+		expect(listStart).toBeEnabled();
+		await fireEvent.click(listStart);
 		await waitFor(async () => expect(await api.shimejiSettingsGetV1()).toMatchObject([{ slot: 0, settings: { enabled: true, characterId: "", sprites: { still: asset } } }]));
 		await waitFor(() => expect(add).toBeEnabled());
 		await fireEvent.click(add);
 		await waitFor(async () => expect((await api.shimejiSettingsGetV1()).map(f => f.settings.characterId)).toEqual(["", ""]));
 	}, 30000);
+
+	async function runningFriend() {
+		const transport = desktop();
+		const api = transport.commands;
+		const [friend] = await api.shimejiFriendAddV1("");
+		const image = (id: string) => ({
+			asset: { source: "managedFile" as const, sha256: id.repeat(64), ext: "png" },
+			frames: 1, decodedBytes: 1024, mimeType: "image/png", dataB64: id.repeat(4),
+		});
+		const original = image("a");
+		await api.shimejiSettingsSetV1(0, { ...friend.settings, enabled: true, sprites: { ...friend.settings.sprites, still: original.asset } });
+		vi.spyOn(api, "shimejiFriendAssetV1").mockResolvedValue(original);
+		const save = vi.spyOn(api, "shimejiSettingsSetV1");
+		const upload = vi.spyOn(api, "shimejiImportAssetV1").mockResolvedValueOnce(image("b")).mockResolvedValueOnce(image("c"));
+		render(App, { transport });
+		await screen.findByText("시스템 테마", {}, { timeout: 10000 });
+		await fireEvent.click(await screen.findByRole("link", { name: "데스크톱 친구" }));
+		await fireEvent.click(await screen.findByRole("button", { name: "데스크톱 친구 1 편집" }));
+		const pick = await screen.findByRole("button", { name: "정지 그림 · 그림 선택" });
+		await waitFor(() => expect(pick).toBeEnabled());
+		return { api, save, upload, image, pick };
+	}
+
+	it("stops with saved art while keeping unsaved edits in the disabled editor", async () => {
+		const { api, save } = await runningFriend();
+		const [saved] = await api.shimejiSettingsGetV1();
+		const still = within(screen.getByRole("group", { name: "정지 그림" }));
+		await fireEvent.click(still.getByRole("button", { name: "제거" }));
+		await fireEvent.click(screen.getByRole("switch", { name: "클릭 통과" }));
+		await fireEvent.click(screen.getByRole("button", { name: "데스크톱 친구 1 끄기" }));
+		expect(await screen.findByRole("button", { name: "켜기" })).toBeDisabled();
+		const stopped = { ...saved.settings, enabled: false };
+		expect(save).toHaveBeenCalledWith(saved.slot, stopped);
+		expect(await api.shimejiSettingsGetV1()).toEqual([{ ...saved, settings: stopped }]);
+		expect(still.queryByRole("button", { name: "제거" })).toBeNull();
+		expect(screen.getByRole("switch", { name: "클릭 통과" })).toBeChecked();
+	}, 20000);
+
+	it("immediately applies a picked replacement to a running friend", async () => {
+		const { api, save, image, pick } = await runningFriend();
+		vi.spyOn(HTMLInputElement.prototype, "click").mockImplementationOnce(function (this: HTMLInputElement) {
+			Object.defineProperty(this, "files", { value: [new File(["new"], "new.png")] });
+			this.dispatchEvent(new Event("change"));
+		});
+		await fireEvent.click(pick);
+		await waitFor(() => expect(save).toHaveBeenCalledOnce());
+		expect(await api.shimejiSettingsGetV1()).toMatchObject([{ settings: { enabled: true, sprites: { still: image("b").asset } } }]);
+	}, 20000);
+
+	it("imports dropped frames once, then reorders them without triggering another upload", async () => {
+		const { api, save, upload, image } = await runningFriend();
+		const target = screen.getByRole("group", { name: "걷기" });
+		const drop = { dataTransfer: { types: ["Files"], files: [new File(["1"], "1.png"), new File(["2"], "2.png")] } };
+		await fireEvent.dragOver(target, drop);
+		await fireEvent.drop(target, drop);
+		await waitFor(() => expect(save).toHaveBeenCalledOnce());
+		const order = async () => (await api.shimejiSettingsGetV1())[0].settings.sprites.walk.frames.map(f => f.asset);
+		expect(await order()).toEqual([image("b").asset, image("c").asset]);
+		const first = screen.getByRole("group", { name: "걷기 1" });
+		const second = screen.getByRole("group", { name: "걷기 2" });
+		await fireEvent.dragStart(first);
+		await fireEvent.dragOver(second, drop);
+		await fireEvent.drop(second, drop);
+		await fireEvent.dragEnd(first);
+		await fireEvent.click(screen.getByRole("button", { name: "변경 적용" }));
+		await waitFor(async () => expect(await order()).toEqual([image("c").asset, image("b").asset]));
+		expect(upload).toHaveBeenCalledTimes(2);
+	}, 20000);
+
+	it("keeps saved art and the dropped draft separate after a failed live update", async () => {
+		const { api, save, image, pick } = await runningFriend();
+		save.mockRejectedValueOnce({ code: "SHIMEJI_INVALID_ASSET" });
+		await fireEvent.drop(pick, { dataTransfer: { types: ["Files"], files: [new File(["new"], "still.png")] } });
+		await waitFor(() => expect(toasts.some(t => t.text.includes("변경을 적용하지 못했어요"))).toBe(true));
+		const still = async () => (await api.shimejiSettingsGetV1())[0].settings.sprites.still;
+		expect(await still()).toEqual(image("a").asset);
+		expect(screen.getByRole("img", { name: "정지 그림" })).toHaveAttribute("src", "data:image/png;base64,bbbb");
+		await fireEvent.click(screen.getByRole("button", { name: "변경 적용" }));
+		await waitFor(async () => expect(await still()).toEqual(image("b").asset));
+	}, 20000);
 
 	it("adds two independent friends, enables both and addresses individual recovery and removal", async () => {
 		const transport = desktop();

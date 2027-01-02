@@ -1,7 +1,15 @@
 pub(crate) mod assets;
 pub(crate) mod inbox;
+mod occlusion;
 mod overlay;
+mod physics;
 mod placement;
+#[cfg(windows)]
+mod surfaces;
+
+use ipc::{ShimejiMotionV1 as Motion, ShimejiPhysicsViewV1 as Physics};
+use physics::{Body, Walk};
+use std::time::{Duration, Instant};
 
 use crate::{
     ipc::{
@@ -25,22 +33,43 @@ fn window_error<T>(_: T) -> ipc::IpcErrorV1 {
 }
 
 #[derive(Default)]
-pub struct Service(tokio::sync::Mutex<Fleet>);
+pub struct Service {
+    fleet: tokio::sync::Mutex<Fleet>,
+    // Serialize settings writes while allowing every widget to keep ticking
+    // during image validation, including a slow blob read.
+    edits: tokio::sync::Mutex<()>,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum HostState {
+    #[default]
+    Ready,
+    Recovering {
+        attempt: usize,
+        retry_at: Instant,
+    },
+    UserHidden,
+}
+
 #[derive(Default)]
 struct Runtime {
     settings: Settings,
-    hidden: bool,
+    host: HostState,
+    hwnd: Option<usize>,
     revision: u32,
+    layout_seq: u32,
+    body: Body,
     drag: Option<(f64, f64)>,
     menu_side: Option<MenuSide>,
     area: Option<Area>,
-    last_probe: Option<(std::time::Instant, Vec<bool>)>,
+    last_probe: Option<(Instant, Vec<bool>)>,
 }
 
 #[derive(Default)]
 struct Fleet {
     initialized: bool,
     friends: BTreeMap<u8, Runtime>,
+    surfaces: surfaces::Cache,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -121,28 +150,27 @@ fn monitor(win: &WebviewWindow, s: &Settings) -> Result<Area> {
 
 /// The host always covers its monitor's work area. The OS region must be
 /// installed before input is enabled, and a failed resize/region hides it.
-fn place(win: &WebviewWindow, a: &Area, s: &Settings, menu: bool, resize: bool) -> Result<Layout> {
-    let layout = a.layout(&s.placement, s.scale, menu);
-    let result = (|| {
-        if resize {
+fn place(win: &WebviewWindow, a: &Area, through: bool, top: bool, layout: Layout, resize: bool) -> Result<()> {
+    overlay::guarded(
+        resize,
+        || {
             win.set_ignore_cursor_events(true).map_err(window_error)?;
             win.set_position(PhysicalPosition::new(a.left, a.top)).map_err(window_error)?;
             win.set_size(PhysicalSize::new(a.width, a.height)).map_err(window_error)?;
-        }
-        if !overlay::install(win, layout) {
-            return Err(fail("SHIMEJI_WINDOW"));
-        }
-        if resize {
-            win.set_ignore_cursor_events(s.click_through).map_err(window_error)?;
-        }
-        Ok(layout)
-    })();
-    if result.is_err() {
-        // Never leave a work-area sized, unbounded input surface visible.
-        let _ = win.set_ignore_cursor_events(true);
-        let _ = win.hide();
-    }
-    result
+            win.set_always_on_top(top).map_err(window_error)?;
+            let _ = win.set_focusable(false);
+            Ok(())
+        },
+        || overlay::install(win, layout).then_some(()).ok_or_else(|| fail("SHIMEJI_WINDOW")),
+        || {
+            win.set_ignore_cursor_events(through).map_err(window_error)?;
+            win.show().map_err(window_error)
+        },
+        || {
+            let _ = win.set_ignore_cursor_events(true);
+            let _ = win.hide();
+        },
+    )
 }
 
 fn open(app: &AppHandle, slot: u8) -> Result<WebviewWindow> {
@@ -174,39 +202,155 @@ fn close(app: &AppHandle, slot: u8) -> Result<()> {
 
 impl Runtime {
     fn layout(&self) -> Option<Layout> {
-        if !self.settings.enabled || self.hidden {
-            return None;
-        }
         self.area
             .as_ref()
             .map(|a| a.layout(&self.settings.placement, self.settings.scale, self.menu_side.is_some()))
     }
+
+    fn physics(&self) -> Physics {
+        Physics {
+            motion: if self.drag.is_some() {
+                Motion::Dragging
+            } else if self.body.support.is_none() {
+                Motion::Falling
+            } else {
+                Motion::Grounded
+            },
+            perched: self.drag.is_none() && self.body.perched(),
+            layout_seq: self.layout_seq,
+        }
+    }
+
     fn reply(&self, handled: bool, turned: bool) -> ActionResult {
         ActionResult {
             handled,
             turned,
-            layout: self.layout(),
+            physics: self.physics(),
+            layout: if self.hwnd.is_some() { self.layout() } else { None },
         }
     }
 
-    fn configure(&mut self, app: &AppHandle, slot: u8, s: &Settings) -> Result<()> {
-        self.drag = None;
-        self.menu_side = None;
-        if !s.enabled {
-            self.area = None;
-            return close(app, slot);
-        }
-        let win = match app.get_webview_window(label(slot)?) {
-            Some(w) => w,
-            None => open(app, slot)?,
+    fn release(&mut self, now: Instant) -> Option<(f64, f64)> {
+        let anchor = self.drag.take()?;
+        self.body.release(now);
+        Some(anchor)
+    }
+
+    fn backoff(&mut self, now: Instant, resize: bool) -> Instant {
+        const DELAYS: [u64; 4] = [100, 250, 500, 1000];
+        let attempt = match self.host {
+            HostState::Recovering { attempt, .. } => (attempt + 1).min(DELAYS.len() - 1),
+            _ => 0,
         };
-        let a = monitor(&win, s)?;
-        place(&win, &a, s, false, true)?;
-        let _ = win.set_focusable(false);
+        let retry_at = now + Duration::from_millis(DELAYS[attempt]);
+        self.host = HostState::Recovering { attempt, retry_at };
+        self.release(now);
+        if resize {
+            self.hwnd = None;
+        }
+        retry_at
+    }
+
+    fn retry(&mut self, app: &AppHandle, slot: u8, resize: bool) {
+        let retry_at = self.backoff(Instant::now(), resize);
+        let app = app.clone();
+        // Hidden WebViews can suspend timers. Never depend on another IPC to retry.
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until(retry_at.into()).await;
+            let service = app.state::<Service>();
+            let mut fleet = service.fleet.lock().await;
+            let Ok(rt) = fleet.get_mut(slot) else { return };
+            if matches!(rt.host, HostState::Recovering { retry_at: due, .. } if due == retry_at) {
+                rt.mount(&app, slot);
+                fleet.sync_surfaces();
+                fleet.sync_inbox(&app.state::<AppState>());
+            }
+        });
+    }
+
+    fn mount(&mut self, app: &AppHandle, slot: u8) {
+        let result = (|| -> Result<()> {
+            let win = match app.get_webview_window(label(slot)?) {
+                Some(w) => w,
+                None => open(app, slot)?,
+            };
+            let (a, hwnd) = match (monitor(&win, &self.settings), win.hwnd()) {
+                (Ok(a), Ok(hwnd)) => (a, hwnd.0 as usize),
+                _ => {
+                    if self.hwnd.is_none() {
+                        let _ = win.set_ignore_cursor_events(true);
+                        let _ = win.hide();
+                    }
+                    return Err(fail("SHIMEJI_WINDOW"));
+                }
+            };
+            let resize = self.hwnd != Some(hwnd) || self.area.as_ref() != Some(&a);
+            let layout = a.layout(&self.settings.placement, self.settings.scale, false);
+            if place(&win, &a, self.settings.click_through, self.settings.always_on_top, layout, resize).is_err() {
+                if resize {
+                    self.hwnd = None;
+                }
+                return Err(fail("SHIMEJI_WINDOW"));
+            }
+            let _ = win.set_focusable(false);
+            self.mounted(a, hwnd, layout, resize);
+            Ok(())
+        })();
+        if result.is_err() {
+            self.retry(app, slot, self.hwnd.is_none());
+        }
+    }
+
+    fn mounted(&mut self, a: Area, hwnd: usize, layout: Layout, resize: bool) {
+        if resize || self.layout() != Some(layout) {
+            self.layout_seq = self.layout_seq.wrapping_add(1);
+        }
+        if resize {
+            self.body = Body::at(&a, &self.settings.placement, self.settings.scale);
+        }
+        self.menu_side = None;
         self.area = Some(a);
-        win.set_always_on_top(s.always_on_top).map_err(window_error)?;
-        win.set_ignore_cursor_events(s.click_through).map_err(window_error)?;
-        win.show().map_err(window_error)
+        self.hwnd = Some(hwnd);
+        self.host = HostState::Ready;
+    }
+
+    // Stage the body and layout together. Nothing becomes observable until
+    // Windows accepts the matching region, including after a monitor change.
+    fn commit(&mut self, a: Area, body: Body, menu: bool, install: impl FnOnce(&Area, Layout, bool) -> Result<()>) -> Result<()> {
+        let scale = self.settings.scale;
+        let placement = a.relative(body.x.round() as i32, body.y.round() as i32, scale);
+        let layout = a.layout(&placement, scale, menu);
+        let resize = self.area.as_ref() != Some(&a);
+        if resize || self.layout() != Some(layout) {
+            install(&a, layout, resize)?;
+            self.layout_seq = self.layout_seq.wrapping_add(1);
+        }
+        self.menu_side = layout.menu_side;
+        self.settings.placement = placement;
+        self.area = Some(a);
+        self.body = body;
+        Ok(())
+    }
+
+    fn update(&mut self, app: &AppHandle, slot: u8, win: &WebviewWindow, a: Area, body: Body, menu: bool) -> bool {
+        let resize = self.area.as_ref() != Some(&a);
+        let through = self.settings.click_through;
+        let top = self.settings.always_on_top;
+        if self
+            .commit(a, body, menu, |a, layout, resize| place(win, a, through, top, layout, resize))
+            .is_err()
+        {
+            self.retry(app, slot, resize);
+            return false;
+        }
+        true
+    }
+
+    fn accepts(&self, action: &Action) -> bool {
+        self.settings.enabled
+            && self.host == HostState::Ready
+            && self.hwnd.is_some()
+            && (!self.settings.click_through || matches!(action, Action::Step { .. } | Action::Tick { .. } | Action::CancelDrag))
     }
 }
 
@@ -225,40 +369,14 @@ impl Fleet {
         let active = self
             .friends
             .values()
-            .filter(|rt| rt.settings.enabled && !rt.settings.character_id.is_empty())
+            .filter(|rt| rt.hwnd.is_some() && !rt.settings.character_id.is_empty())
             .map(|rt| rt.settings.character_id.clone())
             .collect();
         state.notify.inbox.lock().unwrap_or_else(|e| e.into_inner()).select_many(active);
     }
 
-    async fn initialize(&mut self, app: &AppHandle, state: &AppState) -> Result<()> {
-        if self.initialized {
-            return Ok(());
-        }
-        let path = state.app_data_dir.join(FILE);
-        let friends = if path.exists() {
-            decode_file(&fs::read(path).map_err(|_| fail("SHIMEJI_IO"))?)?
-        } else {
-            vec![]
-        };
-        for friend in friends {
-            let mut rt = Runtime {
-                settings: friend.settings,
-                ..Default::default()
-            };
-            if rt.settings.enabled {
-                let next = rt.settings.clone();
-                // Keep the configuration/art even if this individual window cannot start.
-                if assets::validate(state, &next).await.is_err() || rt.configure(app, friend.slot, &next).is_err() {
-                    let _ = close(app, friend.slot);
-                    rt.settings.enabled = false;
-                }
-            }
-            self.friends.insert(friend.slot, rt);
-        }
-        self.initialized = true;
-        self.sync_inbox(state);
-        Ok(())
+    fn sync_surfaces(&mut self) {
+        self.surfaces.sync(self.friends.values().filter_map(|rt| rt.hwnd).collect());
     }
 
     fn get(&self, slot: u8) -> Result<&Runtime> {
@@ -269,37 +387,39 @@ impl Fleet {
     }
 
     fn apply(&mut self, app: &AppHandle, state: &AppState, slot: u8, next: Settings) -> Result<()> {
-        let (old, hidden) = {
-            let rt = self.get(slot)?;
-            (rt.settings.clone(), rt.hidden)
-        };
-        let result = self.get_mut(slot)?.configure(app, slot, &next);
-        if result.is_ok() {
-            self.get_mut(slot)?.settings = next;
-        }
-        let result = result.and_then(|_| save(&state.app_data_dir, self.list()));
-        if let Err(error) = result {
-            let rt = self.get_mut(slot)?;
-            rt.settings = old.clone();
-            if hidden || rt.configure(app, slot, &old).is_err() {
-                let _ = close(app, slot);
-            }
+        let rt = self.get_mut(slot)?;
+        let old = std::mem::replace(&mut rt.settings, next);
+        if let Err(error) = save(&state.app_data_dir, self.list()) {
+            self.get_mut(slot)?.settings = old;
             return Err(error);
         }
+        if !self.get(slot)?.settings.enabled {
+            if let Err(error) = close(app, slot) {
+                self.get_mut(slot)?.settings = old;
+                save(&state.app_data_dir, self.list())?;
+                return Err(error);
+            }
+        }
         let rt = self.get_mut(slot)?;
-        rt.hidden = false;
+        rt.drag = None;
+        rt.menu_side = None;
+        rt.host = HostState::Ready;
+        rt.hwnd = None;
         rt.last_probe = None;
         rt.revision = rt.revision.wrapping_add(1);
+        if rt.settings.enabled {
+            rt.mount(app, slot);
+        } else {
+            rt.area = None;
+        }
+        self.sync_surfaces();
         self.sync_inbox(state);
         Ok(())
     }
 
-    async fn add(&mut self, state: &AppState, character_id: String) -> Result<()> {
-        if !character_id.is_empty() {
-            assets::validate_character(state, &character_id).await?;
-            if self.friends.values().any(|rt| rt.settings.character_id == character_id) {
-                return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
-            }
+    fn add(&mut self, state: &AppState, character_id: String) -> Result<()> {
+        if !character_id.is_empty() && self.friends.values().any(|rt| rt.settings.character_id == character_id) {
+            return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
         }
         let slot = (0..SHIMEJI_WINDOWS.len() as u8)
             .find(|slot| !self.friends.contains_key(slot))
@@ -331,13 +451,14 @@ impl Fleet {
             return Err(fail("SHIMEJI_FRIEND_NOT_FOUND"));
         };
         if let Err(error) = save(&state.app_data_dir, self.list()) {
-            let old = rt.settings.clone();
-            if !rt.hidden {
-                let _ = rt.configure(app, slot, &old);
+            if rt.hwnd.take().is_some() {
+                rt.mount(app, slot);
             }
             self.friends.insert(slot, rt);
+            self.sync_surfaces();
             return Err(error);
         }
+        self.sync_surfaces();
         self.sync_inbox(state);
         Ok(())
     }
@@ -352,32 +473,76 @@ pub enum Edit {
     Primary(u8),
 }
 
+async fn initialize(service: &Service, app: &AppHandle, state: &AppState) -> Result<()> {
+    if service.fleet.lock().await.initialized {
+        return Ok(());
+    }
+    let path = state.app_data_dir.join(FILE);
+    let friends = if path.exists() {
+        decode_file(&fs::read(path).map_err(|_| fail("SHIMEJI_IO"))?)?
+    } else {
+        vec![]
+    };
+    let mut startup = Vec::new();
+    for friend in friends {
+        let valid = friend.settings.enabled && assets::validate(state, &friend.settings).await.is_ok();
+        startup.push((friend, valid));
+    }
+    let mut fleet = service.fleet.lock().await;
+    for (friend, valid) in startup {
+        // Invalid or missing art prevents mounting, never edits the saved preference.
+        let mut rt = Runtime {
+            settings: friend.settings,
+            ..Default::default()
+        };
+        if valid {
+            rt.mount(app, friend.slot);
+        }
+        fleet.friends.insert(friend.slot, rt);
+    }
+    fleet.initialized = true;
+    fleet.sync_surfaces();
+    fleet.sync_inbox(state);
+    Ok(())
+}
+
 pub async fn edit(app: &AppHandle, state: &AppState, edit: Edit) -> Result<Vec<Friend>> {
     ipc::phase1_commands::ready(state)?;
     let service = app.state::<Service>();
-    let mut fleet = service.0.lock().await;
-    fleet.initialize(app, state).await?;
-    let primary = matches!(&edit, Edit::Primary(_));
+    let _writer = service.edits.lock().await;
+    initialize(&service, app, state).await?;
+    let primary = matches!(edit, Edit::Primary(_));
     match edit {
         Edit::Load => {}
-        Edit::Add(character) => fleet.add(state, character).await?,
-        Edit::Remove(slot) => fleet.remove(app, state, slot)?,
+        Edit::Add(character) => {
+            if !character.is_empty() {
+                assets::validate_character(state, &character).await?;
+            }
+            service.fleet.lock().await.add(state, character)?;
+        }
+        Edit::Remove(slot) => service.fleet.lock().await.remove(app, state, slot)?,
         Edit::Save(slot, next) => {
             let mut next = *next;
-            let old = &fleet.get(slot)?.settings;
-            // Optional association; changing it never changes the slot or artwork.
-            if next.character_id != old.character_id && !next.character_id.is_empty() {
-                if fleet.friends.values().any(|rt| rt.settings.character_id == next.character_id) {
+            let changed = {
+                let fleet = service.fleet.lock().await;
+                let old = &fleet.get(slot)?.settings;
+                next.placement = old.placement.clone();
+                let changed = next.character_id != old.character_id && !next.character_id.is_empty();
+                if changed && fleet.friends.values().any(|rt| rt.settings.character_id == next.character_id) {
                     return Err(fail("SHIMEJI_DUPLICATE_FRIEND"));
                 }
+                changed
+            };
+            if changed && !next.enabled {
                 assets::validate_character(state, &next.character_id).await?;
             }
-            next.placement = old.placement.clone();
             assets::validate(state, &next).await?;
+            let mut fleet = service.fleet.lock().await;
+            next.placement = fleet.get(slot)?.settings.placement.clone();
             fleet.apply(app, state, slot, next)?;
         }
         Edit::Recover(slot) | Edit::Primary(slot) => {
-            let mut next = fleet.get(slot)?.settings.clone();
+            let mut next = service.fleet.lock().await.get(slot)?.settings.clone();
             if primary {
                 next.placement = Default::default();
             } else {
@@ -386,63 +551,96 @@ pub async fn edit(app: &AppHandle, state: &AppState, edit: Edit) -> Result<Vec<F
             if next.enabled {
                 assets::validate(state, &next).await?;
             }
+            let mut fleet = service.fleet.lock().await;
+            if !primary {
+                next.placement = fleet.get(slot)?.settings.placement.clone();
+            }
             fleet.apply(app, state, slot, next)?;
         }
     }
-    Ok(fleet.list())
+    let list = service.fleet.lock().await.list();
+    Ok(list)
 }
 
 pub async fn envelope(app: &AppHandle, state: &AppState, slot: u8, character: &str) -> Result<Vec<ipc::NotifyOpenPayloadV1>> {
     let service = app.state::<Service>();
-    let fleet = service.0.lock().await;
+    let fleet = service.fleet.lock().await;
     let Ok(rt) = fleet.get(slot) else { return Ok(vec![]) };
     if !rt.settings.enabled || character.is_empty() || rt.settings.character_id != character {
         return Ok(vec![]);
     }
+    drop(fleet);
     Ok(inbox::targets(state, character).await)
 }
 
 pub async fn asset(app: &AppHandle, state: &AppState, slot: u8, id: ipc::ShimejiAssetRefV1) -> Result<ipc::ShimejiAssetInfoV1> {
     let service = app.state::<Service>();
-    let fleet = service.0.lock().await;
+    let fleet = service.fleet.lock().await;
     if !assets::configured(&fleet.get(slot)?.settings, &id) {
         return Err(fail(assets::INVALID));
     }
-    assets::read(state, id).await
+    drop(fleet);
+    let item = assets::read(state, id).await?;
+    if !assets::configured(&service.fleet.lock().await.get(slot)?.settings, &item.asset) {
+        return Err(fail(assets::INVALID));
+    }
+    Ok(item)
 }
 
 pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
     let service = app.state::<Service>();
-    let mut fleet = service.0.lock().await;
+    let (character, probe) = {
+        let fleet = service.fleet.lock().await;
+        let rt = fleet.get(slot)?;
+        let probe = rt.last_probe.as_ref().is_none_or(|(last, _)| last.elapsed().as_secs() >= 10);
+        (rt.settings.character_id.clone(), probe.then(|| (rt.revision, rt.settings.clone())))
+    };
+    let files = probe.map(|(revision, s)| (revision, assets::present(&state.app_data_dir, &s)));
+    let envelope = !character.is_empty() && !inbox::targets(state, &character).await.is_empty();
+    let mut fleet = service.fleet.lock().await;
     let rt = fleet.get_mut(slot)?;
-    let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-    let a = monitor(&win, &rt.settings)?;
-    if rt.drag.is_none() && rt.area.as_ref() != Some(&a) {
-        if let Err(error) = place(&win, &a, &rt.settings, false, true) {
-            rt.hidden = true;
-            return Err(error);
+    if rt.host == HostState::Ready && rt.hwnd.is_some() && rt.drag.is_none() {
+        match app.get_webview_window(label(slot)?) {
+            Some(win) => match monitor(&win, &rt.settings) {
+                Ok(a) if rt.area.as_ref() != Some(&a) => {
+                    let body = Body::at(&a, &rt.settings.placement, rt.settings.scale);
+                    rt.update(app, slot, &win, a, body, false);
+                }
+                Err(_) => rt.retry(app, slot, false),
+                _ => {}
+            },
+            None => rt.retry(app, slot, true),
         }
-        rt.menu_side = None;
-        let _ = win.set_focusable(false);
-        rt.area = Some(a);
     }
-    if rt.last_probe.as_ref().is_none_or(|(last, _)| last.elapsed().as_secs() >= 10) {
-        let files = assets::present(&state.app_data_dir, &rt.settings);
+    if let Some((_, files)) = files.filter(|(rev, _)| *rev == rt.revision) {
         if rt.last_probe.as_ref().is_some_and(|(_, old)| *old != files) {
             rt.revision = rt.revision.wrapping_add(1);
             let _ = app.emit_to("main", "shimeji:assets", slot);
         }
-        rt.last_probe = Some((std::time::Instant::now(), files));
+        rt.last_probe = Some((Instant::now(), files));
     }
     let s = &rt.settings;
+    // A newly created hidden WebView may poll before its first successful mount.
+    let layout = rt.layout().unwrap_or_else(|| {
+        Area {
+            key: String::new(),
+            left: 0,
+            top: 0,
+            width: 320,
+            height: 320,
+            dpi: 1.,
+        }
+        .layout(&s.placement, s.scale, false)
+    });
     Ok(View {
-        layout: rt.layout().ok_or_else(|| fail("SHIMEJI_WINDOW"))?,
+        layout,
+        physics: rt.physics(),
         menu_side: rt.menu_side,
         sprites: s.sprites.clone(),
         scale: s.scale,
         reduced_motion: s.reduced_motion,
-        has_envelope: !s.character_id.is_empty() && !inbox::targets(state, &s.character_id).await.is_empty(),
-        hidden: rt.hidden,
+        has_envelope: envelope && s.character_id == character,
+        hidden: rt.hwnd.is_none(),
         language: state.settings.get().language,
         revision: rt.revision,
     })
@@ -450,108 +648,123 @@ pub async fn view(app: &AppHandle, state: &AppState, slot: u8) -> Result<View> {
 
 pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action) -> Result<ActionResult> {
     let service = app.state::<Service>();
-    let mut fleet = service.0.lock().await;
-    let rt = fleet.get_mut(slot)?;
-    let win = app.get_webview_window(label(slot)?).ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-    if !rt.settings.enabled || rt.hidden || (rt.settings.click_through && !matches!(action, Action::Step { .. })) {
+    let _writer = if matches!(action, Action::SetScale { .. } | Action::Disable | Action::SetClickThrough) {
+        Some(service.edits.lock().await)
+    } else {
+        None
+    };
+    let mut fleet = service.fleet.lock().await;
+    let now = Instant::now();
+    // Always consume the drag before even looking up a window or cursor.
+    let released = if matches!(action, Action::Drop | Action::CancelDrag) {
+        let anchor = fleet.get_mut(slot)?.release(now);
+        if anchor.is_some() {
+            fleet.surfaces.refresh();
+        }
+        if matches!(action, Action::CancelDrag) || anchor.is_none() {
+            return Ok(fleet.get(slot)?.reply(anchor.is_some(), false));
+        }
+        anchor
+    } else {
+        None
+    };
+    let Fleet { friends, surfaces, .. } = &mut *fleet;
+    let rt = friends.get_mut(&slot).ok_or_else(|| fail("SHIMEJI_FRIEND_NOT_FOUND"))?;
+    if !rt.accepts(&action) {
         return Ok(rt.reply(false, false));
     }
+    let Some(win) = app.get_webview_window(label(slot)?) else {
+        rt.retry(app, slot, true);
+        return Ok(rt.reply(false, false));
+    };
+    let Some(a) = rt.area.clone() else { return Ok(rt.reply(false, false)) };
+    let scale = rt.settings.scale;
+    let reduced = rt.settings.reduced_motion;
     match action {
-        Action::OpenMenu => {
+        Action::OpenMenu | Action::CloseMenu => {
             if rt.drag.is_some() {
                 return Ok(rt.reply(false, false));
             }
-            if rt.menu_side.is_none() {
-                let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-                let layout = match place(&win, &a, &rt.settings, true, false) {
-                    Ok(layout) => layout,
-                    Err(error) => {
-                        rt.hidden = true;
-                        return Err(error);
-                    }
-                };
-                rt.menu_side = layout.menu_side;
-                // Only explicit interaction temporarily focuses our own menu for Escape/blur.
-                if win.set_focusable(true).is_ok() {
+            let open = matches!(action, Action::OpenMenu);
+            if open != rt.menu_side.is_some() {
+                let mut body = rt.body;
+                body.last_tick = None;
+                if !rt.update(app, slot, &win, a, body, open) {
+                    return Ok(rt.reply(false, false));
+                }
+                if win.set_focusable(open).is_ok() && open {
                     let _ = win.set_focus();
                 }
             }
         }
-        Action::CloseMenu => {
-            if rt.menu_side.is_some() {
-                let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-                if let Err(error) = place(&win, &a, &rt.settings, false, false) {
-                    rt.hidden = true;
-                    return Err(error);
-                }
-                rt.menu_side = None;
-                let _ = win.set_focusable(false);
-            }
-        }
-        Action::Step { delta } => {
-            if rt.settings.reduced_motion || rt.drag.is_some() || rt.menu_side.is_some() {
+        Action::Step { .. } | Action::Tick { .. } => {
+            if rt.drag.is_some() || rt.menu_side.is_some() {
                 return Ok(rt.reply(false, false));
             }
-            let a = rt.area.clone().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-            let scale = rt.settings.scale;
-            let before = a.layout(&rt.settings.placement, scale, false);
-            let turn = a.step(&mut rt.settings.placement, scale, delta);
-            // Sub-pixel steps do not need to rebuild the native region.
-            if before != a.layout(&rt.settings.placement, scale, false) {
-                if let Err(error) = place(&win, &a, &rt.settings, false, false) {
-                    rt.hidden = true;
-                    return Err(error);
-                }
+            let walk = match action {
+                Action::Step { delta } if !reduced => Walk::Legacy(delta),
+                Action::Tick { intent } => Walk::Intent(intent),
+                _ => return Ok(rt.reply(false, false)),
+            };
+            let mut body = rt.body;
+            let out = body.tick(&a, scale, &surfaces.snapshot(now), now, walk, reduced);
+            if out.lost || out.turned {
+                surfaces.refresh();
             }
-            return Ok(rt.reply(true, turn));
+            let ok = rt.update(app, slot, &win, a, body, false);
+            return Ok(rt.reply(ok, ok && out.turned));
         }
         Action::DragStart => {
             if rt.menu_side.is_some() {
                 return Ok(rt.reply(false, false));
             }
-            // Relative to the sprite, not the work-area-sized window.
             let cursor = win.cursor_position().map_err(window_error)?;
-            let a = rt.area.as_ref().ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
-            let scale = rt.settings.scale;
             let (x, y) = a.position(&rt.settings.placement, scale);
             let size = f64::from(a.size(scale).max(1));
             rt.drag = Some((
                 ((cursor.x - f64::from(x)) / size).clamp(0., 1.),
                 ((cursor.y - f64::from(y)) / size).clamp(0., 1.),
             ));
+            surfaces.refresh();
         }
         Action::DragMove | Action::Drop => {
-            if rt.menu_side.is_some() {
+            let Some((dx, dy)) = released.or(rt.drag) else {
+                return Ok(rt.reply(false, false));
+            };
+            let cursor = win.cursor_position().map_err(window_error)?;
+            let Some(m) = win.monitor_from_point(cursor.x, cursor.y).map_err(window_error)? else {
+                rt.release(now);
+                return Ok(rt.reply(false, false));
+            };
+            let a = area(m);
+            let size = f64::from(a.size(scale));
+            let pos = a.relative((cursor.x - dx * size).round() as i32, (cursor.y - dy * size).round() as i32, scale);
+            let mut body = Body::at(&a, &pos, scale);
+            if released.is_some() {
+                body.release(now);
+                if reduced {
+                    body.tick(&a, scale, &surfaces.snapshot(now), now, Walk::Intent(ipc::ShimejiIntentV1::Rest), true);
+                }
+            }
+            if !rt.update(app, slot, &win, a, body, false) {
                 return Ok(rt.reply(false, false));
             }
-            if let Some((dx, dy)) = rt.drag {
-                // Cursor coordinates are read only during our explicit pointer-captured drag.
-                let cursor = win.cursor_position().map_err(window_error)?;
-                let Some(m) = win.monitor_from_point(cursor.x, cursor.y).map_err(window_error)? else {
-                    rt.drag = None;
-                    return Ok(rt.reply(false, false));
-                };
-                let a = area(m);
-                let scale = rt.settings.scale;
-                let side = a.size(scale) as f64;
-                rt.settings.placement = a.relative((cursor.x - dx * side).round() as i32, (cursor.y - dy * side).round() as i32, scale);
-                let resize = rt.area.as_ref() != Some(&a);
-                if let Err(error) = place(&win, &a, &rt.settings, false, resize) {
-                    rt.hidden = true;
-                    return Err(error);
-                }
-                rt.area = Some(a);
-                if matches!(action, Action::Drop) {
-                    rt.drag = None;
-                    save(&state.app_data_dir, fleet.list())?
-                }
+            if released.is_some() {
+                save(&state.app_data_dir, fleet.list())?;
             }
         }
         Action::ClickEnvelope => {
             if rt.settings.character_id.is_empty() {
                 return Ok(rt.reply(false, false));
             }
-            let rooms = inbox::targets(state, &rt.settings.character_id).await;
+            let character = rt.settings.character_id.clone();
+            drop(fleet);
+            let rooms = inbox::targets(state, &character).await;
+            let fleet = service.fleet.lock().await;
+            let rt = fleet.get(slot)?;
+            if rt.settings.character_id != character || !rt.accepts(&action) {
+                return Ok(rt.reply(false, false));
+            }
             if !rooms.is_empty() {
                 let main = app.get_webview_window("main").ok_or_else(|| fail("SHIMEJI_WINDOW"))?;
                 main.unminimize().map_err(window_error)?;
@@ -562,11 +775,15 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
                 };
                 app.emit_to("main", crate::notify::OPEN_EVENT, open).map_err(window_error)?;
             }
+            return Ok(rt.reply(true, false));
         }
         Action::HideTemporarily => {
             close(app, slot)?;
-            rt.hidden = true;
+            rt.host = HostState::UserHidden;
+            rt.drag = None;
+            rt.hwnd = None;
             rt.menu_side = None;
+            fleet.sync_surfaces();
         }
         _ => {
             let mut next = rt.settings.clone();
@@ -586,6 +803,120 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
 mod tests {
     use super::*;
     use crate::ipc::{ShimejiAssetRefV1 as Asset, ShimejiFrameV1};
+
+    fn runtime() -> Runtime {
+        let a = Area {
+            key: "desktop".into(),
+            left: -800,
+            top: 0,
+            width: 800,
+            height: 600,
+            dpi: 1.,
+        };
+        let settings = Settings {
+            enabled: true,
+            click_through: true,
+            ..Default::default()
+        };
+        Runtime {
+            body: Body::at(&a, &settings.placement, 1.),
+            area: Some(a),
+            settings,
+            hwnd: Some(77),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn drop_releases_even_if_placement_fails() {
+        let mut rt = runtime();
+        rt.drag = Some((0.1, 0.4));
+        rt.body.vy = 330.;
+        assert_eq!(rt.physics().motion, Motion::Dragging);
+        let before = rt.layout();
+        assert!(rt.release(Instant::now()).is_some());
+        let mut next = rt.body;
+        next.y -= 10.;
+        assert!(rt.commit(rt.area.clone().unwrap(), next, false, |_, _, _| Err(window_error(()))).is_err());
+        assert!(rt.drag.is_none());
+        assert_eq!(rt.body.vy, 0.);
+        assert_eq!(rt.physics().motion, Motion::Falling);
+        assert_eq!(rt.layout(), before);
+        assert_eq!(rt.layout_seq, 0);
+    }
+
+    #[test]
+    fn recovery_delays_are_bounded_and_preserve_installed_region() {
+        let mut rt = runtime();
+        let previous = rt.reply(true, false).layout;
+        let now = Instant::now();
+        for ms in [100, 250, 500, 1000, 1000] {
+            assert_eq!(rt.backoff(now, false), now + Duration::from_millis(ms));
+            assert!(matches!(rt.host, HostState::Recovering { .. }));
+            assert_eq!(rt.reply(false, false).layout, previous);
+        }
+        rt.mounted(rt.area.clone().unwrap(), 77, previous.unwrap(), false);
+        assert_eq!(rt.host, HostState::Ready);
+        assert_eq!(rt.layout_seq, 0);
+        assert!(rt.accepts(&Action::Step { delta: 1. }));
+        rt.backoff(now, true);
+        assert!(rt.reply(false, false).layout.is_none());
+        assert_eq!(rt.layout(), previous);
+    }
+
+    #[test]
+    fn four_bodies_commit_independently_and_motion_never_reloads_assets() {
+        let mut fleet = Fleet::default();
+        for slot in 0..4 {
+            fleet.friends.insert(slot, runtime());
+        }
+        for slot in 0..4 {
+            let rt = fleet.get_mut(slot).unwrap();
+            let mut b = rt.body;
+            b.x -= f64::from(slot);
+            rt.commit(rt.area.clone().unwrap(), b, false, |_, _, _| Ok(())).unwrap();
+            rt.commit(rt.area.clone().unwrap(), b, false, |_, _, _| panic!("unnecessary install")).unwrap();
+        }
+        for slot in 0..4 {
+            let rt = fleet.get(slot).unwrap();
+            assert_eq!(rt.layout().unwrap().sprite.left, 640 - u32::from(slot));
+            assert_eq!(rt.layout_seq, u32::from(slot != 0));
+            assert_eq!(rt.revision, 0);
+        }
+    }
+
+    #[test]
+    fn startup_failure_does_not_disable_friend_when_saving_another() {
+        let mut fleet = Fleet::default();
+        let mut first = runtime();
+        first.backoff(Instant::now(), true);
+        fleet.friends.insert(0, first);
+        fleet.friends.insert(1, runtime());
+        fleet.get_mut(1).unwrap().settings.scale = 1.5;
+        let dir = tempfile::tempdir().unwrap();
+        save(dir.path(), fleet.list()).unwrap();
+        let friends = decode_file(&fs::read(dir.path().join(FILE)).unwrap()).unwrap();
+        assert!(friends[0].settings.enabled);
+        assert_eq!(friends[1].settings.scale, 1.5);
+    }
+
+    #[test]
+    fn click_through_permits_legacy_step_tick_and_cancel_only() {
+        let rt = runtime();
+        for json in [
+            r#"{"kind":"step","delta":1.5}"#,
+            r#"{"kind":"tick","intent":"rest"}"#,
+            r#"{"kind":"cancelDrag"}"#,
+        ] {
+            assert!(rt.accepts(&serde_json::from_str(json).unwrap()));
+        }
+        assert!(!rt.accepts(&Action::OpenMenu));
+        assert!(!rt.accepts(&Action::DragStart));
+        let mut reply = serde_json::to_value(rt.reply(true, false)).unwrap();
+        assert_eq!(reply["physics"], serde_json::json!({"motion":"grounded","perched":false,"layoutSeq":0}));
+        reply.as_object_mut().unwrap().remove("physics");
+        assert_eq!(serde_json::from_value::<ActionResult>(reply).unwrap().physics, Physics::default());
+    }
 
     fn config(id: &str, scale: f64, sha: &str) -> Settings {
         let mut settings = Settings {

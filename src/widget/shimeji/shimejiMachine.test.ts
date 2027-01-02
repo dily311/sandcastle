@@ -17,13 +17,23 @@ describe("offline companion", () => {
 		expect(frameAt(200, [50, 150], true)).toBe(0);
 		expect(frameAt(200, [50, 150], false)).toBe(1);
 	});
-	it("freezes on the first sitting frame or still, and never selects missing data", () => {
+	it("keeps valid PNG timings and uses the original anchors when falling back", () => {
+		const frames = [50, 100, 150].map(durationMs => ({ asset: { source: "blobRef" as const, sha256: String(durationMs) }, durationMs }));
+		const empty = { frames: [], fps: 12, loopMode: true, footAnchorX: 0.5, footAnchorY: 1 };
+		const sprites = { still: null, walk: { ...empty, frames, footAnchorX: 0.4 }, sit: empty, sleep: empty };
+		expect(choose(sprites, "walk", false, a => a.sha256 !== "100")?.frames).toEqual([frames[0], frames[2]]);
+		expect(choose(sprites, "fall", false, a => a.sha256 !== "50")).toMatchObject({ frames: [frames[1]], footAnchorX: 0.4 });
+	});
+	it("prefers sitting for missing poses and still art for falling or reduced motion", () => {
 		const asset = (sha256: string) => ({ source: "blobRef" as const, sha256 });
 		const slot = (id: string) => ({ frames: [{ asset: asset(id), durationMs: null }], fps: 12, loopMode: true, footAnchorX: 0.5, footAnchorY: 1 });
 		const sprites = { still: asset("still"), walk: slot("bad"), sit: slot("sit"), sleep: slot("sleep") };
 		expect(choose(sprites, "walk", false, a => a.sha256 !== "bad")?.frames[0].asset.sha256).toBe("sit");
 		expect(choose(sprites, "sleep", true, () => true)?.frames[0].asset.sha256).toBe("still");
 		expect(choose(sprites, "walk", false, a => a.sha256 === "still")?.frames[0].asset.sha256).toBe("still");
+		expect(choose(sprites, "fall", false, () => true)).toMatchObject({ frames: [{ asset: sprites.still }], footAnchorX: 0.5, footAnchorY: 1 });
+		expect(choose(sprites, "sit", false, a => a.sha256 === "still")).toMatchObject({ loopMode: true, frozen: false });
+		expect(choose(sprites, "walk", true, () => true)?.frozen).toBe(true);
 		expect(choose(sprites, "sleep", false, () => false)).toBeNull();
 	});
 });

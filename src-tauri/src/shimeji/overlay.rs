@@ -9,6 +9,25 @@ use windows::Win32::{
 };
 
 struct Region(HRGN);
+
+/// Resize/mount starts with input disabled. An incremental SetWindowRgn
+/// failure leaves the previous region owned by Windows, so keep it visible.
+pub(super) fn guarded<T, E>(
+    resize: bool,
+    prepare: impl FnOnce() -> Result<(), E>,
+    install: impl FnOnce() -> Result<T, E>,
+    enable: impl FnOnce() -> Result<(), E>,
+    hide: impl FnOnce(),
+) -> Result<T, E> {
+    if !resize {
+        return install();
+    }
+    let result = prepare().and_then(|()| install()).and_then(|value| enable().map(|()| value));
+    if result.is_err() {
+        hide();
+    }
+    result
+}
 impl Drop for Region {
     fn drop(&mut self) {
         // SAFETY: this wrapper owns an allocated GDI region until SetWindowRgn
@@ -73,6 +92,36 @@ mod tests {
     use super::*;
     use crate::ipc::ShimejiMenuSideV1;
     use windows::Win32::Graphics::Gdi::PtInRegion;
+
+    #[test]
+    fn mount_fails_closed_and_incremental_failure_keeps_old_region() {
+        use std::cell::RefCell;
+        for resize in [true, false] {
+            let calls = RefCell::new(Vec::new());
+            let result = guarded(
+                resize,
+                || {
+                    calls.borrow_mut().push("ignore");
+                    Ok(())
+                },
+                || {
+                    calls.borrow_mut().push("install");
+                    Err::<(), _>(())
+                },
+                || {
+                    calls.borrow_mut().push("enable");
+                    Ok(())
+                },
+                || calls.borrow_mut().push("hide"),
+            );
+            assert!(result.is_err());
+            if resize {
+                assert_eq!(*calls.borrow(), ["ignore", "install", "hide"]);
+            } else {
+                assert_eq!(*calls.borrow(), ["install"]);
+            }
+        }
+    }
 
     #[test]
     fn region_contains_only_companion_and_its_menu_not_the_work_area() {
