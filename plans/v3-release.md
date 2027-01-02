@@ -64,5 +64,5 @@
 ## 다음 마일스톤으로 미룬 것
 
 - 게임·커뮤니티 플러그인 훅: 권한 격리, 샌드박스, 버전 폴더 설계가 먼저다.
-- 아래는 [v3-backend-spec.md](v3-backend-spec.md)의 B3에서 이어진다.
+- 아래는 [archive/v3-backend-spec.md](archive/v3-backend-spec.md)의 B3에서 이어진다.
 - 두 기기의 선톡 중복 방지, 안 쓰는 blob 정리. (동기화 증분화·형식 2, 줄 수 한도 없는 백업, 기억 동기화는 반영 완료.)

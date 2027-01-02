@@ -15,16 +15,17 @@
 - 시메지: 독립 친구 최대 4명, 모니터 작업 영역 투명 오버레이, 메뉴와 캐릭터 외부 클릭 통과, 걷기/앉기/잠들기/깨어나기 반복.
 - 음악: 메인/위젯 공유 플레이어 UI, 재생목록·볼륨·반복·셔플·컨텍스트 메뉴, 정지 액션은 메뉴에만, 곡/재생목록 관리 화면 분리, 플레이어에서 음악 추가. 개인 음악 우선 및 종료 후 이야기 BGM 재개.
 - 메시지: 완결된 HTML 코드 블록만 별도 격리, 일반 본문은 그대로. 목차 이동은 메시지 처음, 최근 대화의 마지막 열람 표시. 기타 이전 버그 수정은 Jan 1 결과 체크리스트와 Git 이력 참고.
-- **검증 결과 (2027-01-02 전체 게이트 실측 갱신):**
-  - Rust: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 및 `--features phase0-fault-inject` 경고 0, `cargo test --workspace -- --test-threads=4` **839 통과 · 0 실패 · 17 ignored** (추가한 반복 가져오기 테스트 포함 `tavern_io::tests` 23/23 통과), `export-bindings` 0-diff 일치.
-  - 프론트: `pnpm check` 오류·경고 0, `pnpm test:run` **106 파일 / 868 통과 · 4 스킵 · 0 실패**, `pnpm build` 성공(13.96s).
-  - 미검증: 실제 Windows/Android 출시 패키지·실기 위젯/동기화·사용자 원본 실패 ST 샘플 5종.
+- **검증 결과 (2027-01-02 최신 게이트 실측 갱신):**
+  - Rust: `cargo fmt --all --check` 통과, `cargo clippy --workspace --all-targets -- -D warnings` 및 `--features phase0-fault-inject` 경고 0, `cargo test --workspace -- --test-threads=4` 839 통과(이후 Shimeji 물리·지지면·복구 33/33 및 Luxon 날짜/Google Fonts 단위 테스트 추가 통과), `export-bindings` 동기화 일치.
+  - 프론트: `pnpm check` 오류·경고 0, 전체 Vitest(`pnpm vitest run --maxWorkers=4`) **107 파일 / 893 통과 · 4 스킵 · 0 실패**, `pnpm build` 성공(8.81s).
+  - 완료 기획 문서 12건은 [plans/archive/](archive/README.md)로 정리 완료.
+  - 미검증: 실제 Windows/Android 출시 패키지·Google Drive 두 기기 동기화·음악 위젯 실기·혼합 DPI/바탕화면 아이콘 실기 추가 확인.
 
 ## P0 — 실제 사용·출시 차단 문제 먼저
 
 - [x] **사용자 실패 ST 샘플 재현** *(2027-01-02 완료 — `default-user.zip` 내용 비열람·숫자 전용 실전 검증 통과)*: 임시 격리 DB에서 `preview_archive` + `import_archive_checked` 실행 결과 캐릭터 9, 대화 1,423(메시지 127,808건, 이 중 126,859건 과거 원래 시각 보존), 프리셋 42, 로어북 16, 정규식 7(원본 `raw_json` 7/7 보존), 빠른 답장 18, 비치명 경고 880건으로 중단 없이 전체 통과. 2차 스캔에서 대화 1,423/1,423 교체 가능(`chat_blocked=0`) 및 동일 ID 중복 덮어쓰기 차단(`validate_decisions`) 확인.
 - [x] **반복 가져오기 검증** *(2027-01-02 완료)*: `tavern_io_tests.rs::repeated_jsonl_and_archive_replacements_preserve_branches_phone_memories_and_relations` 추가 및 `tavern_io::tests` 23/23 통과. JSONL·ZIP 3회 연속 왕복 시 별도 ID·제목·원래 시각·챕터·분기·폰(`dm:`)·기억(`world_facts`)·관계(`character_memories`) 보존, 명시적 대상 선택, 소스 지문 변경·동시 수정 원자적 롤백, 이전 버전 무만료(`deleted_at_ms = None`), `ko.ts` 안내 문구 일치 확인 완료.
-- [ ] **Windows 실기 위젯**: 최대 네 친구, 이동/반전/휴식과 잠들기·깨어나기, 메뉴 닫기/Esc/클릭스루, 실제 다른 앱 입력 통과, 배율·다중 모니터·모니터 연결 변경·절전 복귀·트레이 복구. 30분 이상 CPU/GPU/메모리 실측. 빈 바탕을 가리거나 다른 앱 입력을 가로채면 차단성 버그.
+- [ ] **Windows 실기 위젯** *(핵심 실기 확인 완료 `f391497d`: 단일 PNG 공중 낙하·바닥 착지·자동 보행, 열린 창 상단 착지·이동 동반 추적·창 닫힘 낙하 0px 오차 확인. 남은 것: 최대 4명 동시·30분 이상 CPU/GPU/메모리·혼합 DPI 다중 모니터·바탕화면 아이콘·절전 복귀)*: 최대 네 친구, 이동/반전/휴식과 잠들기·깨어나기, 메뉴 닫기/Esc/클릭스루, 실제 다른 앱 입력 통과, 배율·다중 모니터·모니터 연결 변경·절전 복귀·트레이 복구. 30분 이상 CPU/GPU/메모리 실측. 빈 바탕을 가리거나 다른 앱 입력을 가로채면 차단성 버그.
 - [ ] **실제 음악 위젯**: 로컬 음악 재생 중 열기/닫기/재열기, 앨범아트·위치·볼륨·반복·셔플·큐, 컨텍스트 메뉴, 개인 음악→BGM 재개, 일시정지와 정지 차이, 창 드래그·고정·최소화 후 복귀. 주의: 음악 위젯은 현재 프레임 없는 제한된 투명 창(큐 확장)이며 시메지와 같은 전체 모니터 오버레이가 아니다. 디자인 동일성 및 실제 필요성을 확인한 뒤 안전한 앱 자체 창 동작만 검토.
 - [ ] **패키지 검증**: Windows 설치 빌드 메인 F12 실제 동작, 위젯 개발자 도구 비활성화; Android 설치/뒤로가기/좁은 화면·폰트 배율 확인. 실제 장기 대화·HTML 블록·정규식·EPUB 내보내기/읽기·캐릭터 인라인 편집의 정상 UI 경로 검증. 실제 앱 데이터나 API 사용은 May의 승인 범위에서만.
 - [ ] **릴리스 검증** *(로컬 코드 게이트 완료: Rust 전체 테스트 839/0/17, Clippy 2종 경고 0, `export-bindings` 0-diff, FE `check`/`test:run`/`build` 통과. 남은 것: Android/Windows 패키징·Google Drive 두 기기 동기화·대용량 복원·선톡 백그라운드 실측 및 승인 후 push/CI)*: `plans/v3-release.md`의 Rust 전체 테스트·Clippy 및 프론트 테스트, IPC 생성 일치 확인. Android/Windows 빌드와 실제 Google Drive·두 기기 동기화/대용량 복원/선톡 백그라운드 실측은 아직 확인할 과제. 기존 실패와 이번 회귀를 구분한다. CI 및 릴리스는 의도된 브랜치·푸시 여부 확인 후. 과거 Android Clippy 및 간헐 테스트는 최신 기준에서 재확인.
