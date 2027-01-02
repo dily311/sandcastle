@@ -12,10 +12,10 @@ const video = () => ({ displayWidth: 16, displayHeight: 16, duration: 100000, cl
 const png = () => ({ width: 16, height: 16, close: vi.fn() });
 function sprites(): Sprites {
 	const slot = () => ({ frames: [], fps: 12, loopMode: true, footAnchorX: 0.5, footAnchorY: 1 });
-	return { still: asset("a"), walk: slot(), sit: slot(), sleep: slot() };
+	return { still: asset("a"), walk: slot(), walkLeft: slot(), fall: slot(), customActions: [], sit: slot(), sleep: slot() };
 }
 function surface() {
-	const ctx = { clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), drawImage: vi.fn() };
+	const ctx = { rotate: vi.fn(), translate: vi.fn(), clearRect: vi.fn(), save: vi.fn(), restore: vi.fn(), drawImage: vi.fn() };
 	const canvas = document.createElement("canvas");
 	canvas.width = canvas.height = 480;
 	vi.spyOn(canvas, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
@@ -44,7 +44,7 @@ it("anchors feet at the bottom and only bobs a single image during normal walkin
 	expect(bottom()).toBe(480);
 	const peak = 90 * Math.PI;
 	player.draw(canvas, "walk", peak, 1, false);
-	expect(bottom()).toBeCloseTo(480 * 0.965);
+	expect(bottom()).toBeCloseTo(480 * 0.99);
 	for (const pose of ["walk", "fall", "sit", "sleep"] as const) {
 		player.draw(canvas, pose, peak, 1, pose === "walk");
 		expect(bottom()).toBe(480);

@@ -321,7 +321,7 @@ pub(crate) async fn purge_if_permanent(store: &StoryStore, kind: &str, ids: &[St
             id: id.clone(),
         })
         .collect();
-    s::purge_trash(&store.db, store.hook.clone(), s::PurgeScope::Items(items), held).await?;
+    store.purge(s::PurgeScope::Items(items), held).await?;
     Ok(true)
 }
 

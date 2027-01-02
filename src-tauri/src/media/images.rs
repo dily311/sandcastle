@@ -286,6 +286,7 @@ impl PendingImage {
                         at: r.get("anchor_at_ms")?,
                         prompt: r.get("prompt")?,
                         blob: Blob {
+                            in_trash: false,
                             sha256: r.get("blob_sha256")?,
                             mime_type: r.get("mime_type")?,
                             byte_len: r.get::<_, u32>("byte_len")? as usize,

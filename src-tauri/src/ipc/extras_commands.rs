@@ -172,9 +172,7 @@ pub async fn trash_purge_v1(
         },
         TrashPurgeInputV1::All => s::PurgeScope::All,
     };
-    let res = s::purge_trash(&store.db, store.hook.clone(), scope, fence)
-        .await
-        .map_err(|e| track(&state, e))?;
+    let res = store.purge(scope, fence).await.map_err(|e| track(&state, e))?;
     store.refresh_visibility_epoch().await;
     Ok(TrashPurgeResultV1 {
         purged_stories: res.purged_stories,

@@ -1,6 +1,19 @@
 import type { ko } from "./ko";
 
 export const en: Record<keyof typeof ko, string> = {
+	"shimeji.fall": "Falling",
+	"shimeji.walkLeft": "Walk left",
+	"shimeji.sheet": "4×4 sheet",
+	"shimeji.action": "Custom action",
+	"shimeji.actionAdd": "Add action",
+	"shimeji.actionName": "Action {number}",
+	"shimeji.weight": "Weight (0 for manual)",
+	"shimeji.frames": "Frames",
+	"music.miniMode": "Mini player",
+	"music.fullMode": "Full player",
+	"tavern.folderPreview": "Files by folder",
+	"tavern.mergeFiles": "Merge",
+	"tavern.addAllNew": "Add all as new",
 	"shimeji.add": "Add friend",
 	"shimeji.addConfirm": "Add",
 	"shimeji.limit": "{count}/4 on this device · up to 4 visible at once",
@@ -1415,6 +1428,7 @@ export const en: Record<keyof typeof ko, string> = {
 	"theme.samplePerson": "Minji",
 	"theme.sampleTime": "Last evening",
 	"search.stories": "Chats",
+	"library.inTrash": "In trash",
 	"library.image": "Pictures",
 	"library.deleteImage": "Delete this picture?",
 	"library.deleteImageBody": "This cannot be undone.",

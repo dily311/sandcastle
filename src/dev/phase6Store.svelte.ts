@@ -8,7 +8,7 @@ import type {
 	BlobDataV1,
 	BlobGetInputV1,
 	BlobPutInputV1,
-	BlobRecordV1,
+	BlobRecordV1_Serialize as BlobRecordV1,
 	SyncConfigureInputV1_Deserialize,
 	SyncConflictActionV1,
 	SyncListConflictsInputV1_Deserialize,

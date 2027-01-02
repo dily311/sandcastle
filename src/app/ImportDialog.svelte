@@ -46,7 +46,21 @@
 	}
 </script>
 
-{#if imports.conflict}
+{#if imports.scan}
+	{@const scan = imports.scan}
+	<Dialog title={scan.file} onclose={() => scan.answer(null)}>
+		<ul aria-label={t("tavern.folderPreview")}>
+			{#each Object.entries(scan.folders) as [folder, count]}
+				<li class="folder"><span>{folder}</span><small>{count}</small></li>
+			{/each}
+		</ul>
+		<div class="actions">
+			<Button onclick={() => scan.answer(null)}>{t("tavern.skip")}</Button>
+			<Button onclick={() => scan.answer("new")}>{t("tavern.addAllNew")}</Button>
+			<Button look="primary" onclick={() => scan.answer("merge")}>{t("tavern.mergeFiles")}</Button>
+		</div>
+	</Dialog>
+{:else if imports.conflict}
 	{@const conflict = imports.conflict}
 	{@const eligible = conflict.kind === "chat" ? conflict.matches.filter(match => match.chatReplaceToken) : conflict.matches}
 	<Dialog title={t("tavern.conflict")} onclose={() => conflict.answer(null)}>
@@ -127,6 +141,8 @@
 {/if}
 
 <style>
+	.folder { display: flex; justify-content: space-between; gap: var(--space-12); padding-block: var(--space-4); overflow-wrap: anywhere; }
+	.folder small { color: var(--color-text-soft); }
 	p,
 	summary {
 		color: var(--color-text-soft);

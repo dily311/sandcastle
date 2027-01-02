@@ -34,6 +34,25 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("그림 빌려 쓰기", () => {
+	it("보이는 그림을 먼저 읽고, 대기 중 승격·취소와 같은 순위의 순서를 지킨다", async () => {
+		const { commands, asks } = backend();
+		const pictures = createPictures(commands, () => 0, { reading: 1 });
+		pictures.acquire("running");
+		pictures.acquire("buffer");
+		pictures.acquire("promoted");
+		pictures.acquire("gone", {}, { priority: "high" }).release();
+		pictures.acquire("visible", {}, { priority: "high" });
+		pictures.acquire("promoted", {}, { priority: "high" });
+		pictures.acquire("later");
+		for (const [i, name] of ["running", "visible", "promoted", "buffer", "later"].entries()) {
+			expect(asks[i].sha256).toBe(name);
+			asks[i].answer();
+			await settle();
+		}
+		expect(asks).toHaveLength(5);
+		pictures.destroy();
+	});
+
 	it("같은 그림을 함께 기다리고, 돌려주기를 두 번 해도 한 번으로 센다", async () => {
 		const { commands, blobGetV1, asks } = backend();
 		const pictures = createPictures(commands, () => 0, { idleEntries: 0 });

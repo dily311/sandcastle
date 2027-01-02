@@ -102,10 +102,10 @@ export const commands = {
 	syncStartV1: (input: SyncStartInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TaskRecordV1_Serialize>("sync_start_v1", { input }, options),
 	syncListConflictsV1: (input: SyncListConflictsInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize[]>("sync_list_conflicts_v1", { input }, options),
 	syncResolveConflictV1: (input: SyncResolveConflictInputV1, options?: InvokeOptions) => __TAURI_INVOKE<SyncMergeRecordV1_Serialize>("sync_resolve_conflict_v1", { input }, options),
-	blobPutV1: (input: BlobPutInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1>("blob_put_v1", { input }, options),
+	blobPutV1: (input: BlobPutInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1_Serialize>("blob_put_v1", { input }, options),
 	blobThumbnailV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_thumbnail_v1", { input }, options),
 	blobGetV1: (input: BlobGetInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BlobDataV1>("blob_get_v1", { input }, options),
-	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1[]>("blob_list_images_v1", undefined, options),
+	blobListImagesV1: (options?: InvokeOptions) => __TAURI_INVOKE<BlobRecordV1_Serialize[]>("blob_list_images_v1", undefined, options),
 	/**  Deletes a picture that nothing uses, for good. */
 	blobDeleteV1: (sha256: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("blob_delete_v1", { sha256 }, options),
 	backupExportV1: (input: BackupExportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<BackupExportResultV1_Serialize>("backup_export_v1", { input }, options),
@@ -972,7 +972,19 @@ export type BlobPutInputV1_Serialize = {
 	scope?: BlobScopeInputV1,
 };
 
-export type BlobRecordV1 = {
+export type BlobRecordV1 = BlobRecordV1_Serialize | BlobRecordV1_Deserialize;
+
+export type BlobRecordV1_Deserialize = {
+	inTrash?: boolean,
+	sha256: string,
+	mimeType: string,
+	byteLen: number,
+	/**  Decimal i64 Unix epoch milliseconds. */
+	createdAt: string,
+};
+
+export type BlobRecordV1_Serialize = {
+	inTrash: boolean,
 	sha256: string,
 	mimeType: string,
 	byteLen: number,
@@ -3227,7 +3239,7 @@ export type MusicTrackV1_Serialize = {
 	addedAtMs: string,
 };
 
-export type MusicWidgetActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "seek"; seconds: number | null } | { kind: "close" } | { kind: "drag" } | { kind: "set_volume"; volume: number } | { kind: "set_muted"; muted: boolean } | { kind: "set_shuffle"; enabled: boolean } | { kind: "set_repeat"; repeat: MusicWidgetRepeatV1 } | { kind: "set_order"; order: MusicWidgetOrderV1 } | { kind: "set_listed"; enabled: boolean } | { kind: "stop" } | { kind: "add_files" } | { kind: "manage" } | { kind: "choose_queue"; revision: string; index: number } | { kind: "play_row"; revision: string; index: number } | { kind: "add_to_playlist"; revision: string; row: number; playlist: number } | { kind: "song_context"; revision: string; row: number; operation: MusicWidgetSongOperationV1 } | 
+export type MusicWidgetActionV1 = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "seek"; seconds: number | null } | { kind: "close" } | { kind: "drag" } | { kind: "set_mini"; enabled: boolean } | { kind: "set_volume"; volume: number } | { kind: "set_muted"; muted: boolean } | { kind: "set_shuffle"; enabled: boolean } | { kind: "set_repeat"; repeat: MusicWidgetRepeatV1 } | { kind: "set_order"; order: MusicWidgetOrderV1 } | { kind: "visible_rows"; revision: string; indices: number[] } | { kind: "set_listed"; enabled: boolean } | { kind: "stop" } | { kind: "add_files" } | { kind: "manage" } | { kind: "choose_queue"; revision: string; index: number } | { kind: "play_row"; revision: string; index: number } | { kind: "add_to_playlist"; revision: string; row: number; playlist: number } | { kind: "song_context"; revision: string; row: number; operation: MusicWidgetSongOperationV1 } | 
 /**  A window-local operation, never forwarded to the main player. */
 { kind: "set_always_on_top"; enabled: boolean };
 
@@ -3289,6 +3301,7 @@ export type MusicWidgetRequestV1 = {
 export type MusicWidgetRowV1 = MusicWidgetRowV1_Serialize | MusicWidgetRowV1_Deserialize;
 
 export type MusicWidgetRowV1_Deserialize = {
+	art?: string | null,
 	title: string,
 	credits: string,
 	selected: boolean,
@@ -3297,6 +3310,7 @@ export type MusicWidgetRowV1_Deserialize = {
 };
 
 export type MusicWidgetRowV1_Serialize = {
+	art: string | null,
 	title: string,
 	credits: string,
 	selected: boolean,
@@ -3345,7 +3359,7 @@ export type MusicWidgetSongContextV1 = {
 	resetArt: boolean,
 };
 
-export type MusicWidgetSongOperationV1 = "new_playlist" | "art_replace" | "art_place" | "art_reset";
+export type MusicWidgetSongOperationV1 = "new_playlist" | "art_replace" | "art_place" | "art_reset" | "reveal";
 
 export type MusicWidgetStatusV1 = "idle" | "playing" | "paused";
 
@@ -4691,6 +4705,22 @@ export type ShimejiAssetInfoV1 = {
 
 export type ShimejiAssetRefV1 = { source: "blobRef"; sha256: string } | { source: "managedFile"; sha256: string; ext: string };
 
+export type ShimejiCustomActionV1 = ShimejiCustomActionV1_Serialize | ShimejiCustomActionV1_Deserialize;
+
+export type ShimejiCustomActionV1_Deserialize = {
+	name: string,
+	weight: number,
+	durationMs: number,
+	slot: ShimejiSlotV1_Deserialize,
+};
+
+export type ShimejiCustomActionV1_Serialize = {
+	name: string,
+	weight: number,
+	durationMs: number,
+	slot: ShimejiSlotV1_Serialize,
+};
+
 export type ShimejiFrameV1 = ShimejiFrameV1_Serialize | ShimejiFrameV1_Deserialize;
 
 export type ShimejiFrameV1_Deserialize = {
@@ -4786,6 +4816,9 @@ export type ShimejiSlotV1_Serialize = {
 export type ShimejiSpritesV1 = ShimejiSpritesV1_Serialize | ShimejiSpritesV1_Deserialize;
 
 export type ShimejiSpritesV1_Deserialize = {
+	fall?: ShimejiSlotV1_Deserialize,
+	walkLeft?: ShimejiSlotV1_Deserialize,
+	customActions?: ShimejiCustomActionV1_Deserialize[],
 	still?: ShimejiAssetRefV1 | null,
 	walk: ShimejiSlotV1_Deserialize,
 	sit: ShimejiSlotV1_Deserialize,
@@ -4793,6 +4826,9 @@ export type ShimejiSpritesV1_Deserialize = {
 };
 
 export type ShimejiSpritesV1_Serialize = {
+	fall: ShimejiSlotV1_Serialize,
+	walkLeft: ShimejiSlotV1_Serialize,
+	customActions: ShimejiCustomActionV1_Serialize[],
 	still: ShimejiAssetRefV1 | null,
 	walk: ShimejiSlotV1_Serialize,
 	sit: ShimejiSlotV1_Serialize,
@@ -4815,7 +4851,7 @@ export type ShimejiWidgetActionResultV1_Serialize = {
 	layout: ShimejiWidgetLayoutV1_Serialize | null,
 };
 
-export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "tick"; intent: ShimejiIntentV1 } | { kind: "cancelDrag" } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" };
+export type ShimejiWidgetActionV1 = { kind: "openMenu" } | { kind: "closeMenu" } | { kind: "step"; delta: number | null } | { kind: "tick"; intent: ShimejiIntentV1 } | { kind: "cancelDrag" } | { kind: "dragStart" } | { kind: "dragMove" } | { kind: "drop" } | { kind: "setScale"; scale: number | null } | { kind: "setClickThrough" } | { kind: "hideTemporarily" } | { kind: "disable" } | { kind: "clickEnvelope" } | { kind: "toggleMusicWidget" };
 
 export type ShimejiWidgetLayoutV1 = ShimejiWidgetLayoutV1_Serialize | ShimejiWidgetLayoutV1_Deserialize;
 
@@ -6596,12 +6632,14 @@ export type TavernArchivePreviewV1_Deserialize = {
 	/**  SHA-256 of the staged archive bytes, not its host file path. */
 	fingerprint: string,
 	collisions: TavernArchiveCollisionV1_Deserialize[],
+	folders: { [key in string]: number },
 };
 
 export type TavernArchivePreviewV1_Serialize = {
 	/**  SHA-256 of the staged archive bytes, not its host file path. */
 	fingerprint: string,
 	collisions: TavernArchiveCollisionV1_Serialize[],
+	folders: { [key in string]: number },
 };
 
 export type TavernChatImportPreviewV1 = TavernChatImportPreviewV1_Serialize | TavernChatImportPreviewV1_Deserialize;

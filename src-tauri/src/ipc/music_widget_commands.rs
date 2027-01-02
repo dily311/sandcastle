@@ -62,6 +62,7 @@ pub enum MusicWidgetSongOperationV1 {
     ArtReplace,
     ArtPlace,
     ArtReset,
+    Reveal,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -72,6 +73,7 @@ pub struct MusicWidgetSongContextV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct MusicWidgetRowV1 {
+    pub art: Option<String>,
     pub title: String,
     pub credits: String,
     pub selected: bool,
@@ -117,6 +119,7 @@ impl MusicWidgetPanelV1 {
             }
         };
         self.rows.iter_mut().for_each(|row| {
+            row.art = row.art.take().filter(|art| art.len() <= 8192 && valid_art(art));
             row.title = text(&row.title);
             row.credits = text(&row.credits);
             sanitize_context(&mut row.context);
@@ -141,6 +144,9 @@ impl MusicWidgetPanelV1 {
             | MusicWidgetActionV1::SetListed { .. }
             | MusicWidgetActionV1::AddFiles
             | MusicWidgetActionV1::Manage => true,
+            MusicWidgetActionV1::VisibleRows { revision, indices } => {
+                self.listed && revision == &self.revision && indices.len() <= 24 && indices.iter().all(|i| (*i as usize) < self.rows.len())
+            }
             MusicWidgetActionV1::Stop => self.manual_active,
             MusicWidgetActionV1::ChooseQueue { revision, index } => revision == &self.revision && (*index as usize) < self.choices.len(),
             MusicWidgetActionV1::PlayRow { revision, index } => revision == &self.revision && self.rows.get(*index as usize).is_some_and(|row| row.can_play),
@@ -171,6 +177,9 @@ pub enum MusicWidgetActionV1 {
     },
     Close,
     Drag,
+    SetMini {
+        enabled: bool,
+    },
     SetVolume {
         volume: u8,
     },
@@ -185,6 +194,10 @@ pub enum MusicWidgetActionV1 {
     },
     SetOrder {
         order: MusicWidgetOrderV1,
+    },
+    VisibleRows {
+        revision: String,
+        indices: Vec<u32>,
     },
     SetListed {
         enabled: bool,
@@ -293,6 +306,7 @@ struct Mailbox {
     ready: bool,
     shown: bool,
     listed: bool,
+    mini: bool,
     latest: Option<(Instant, MusicWidgetSnapshotV1)>,
     request: Option<MusicWidgetRequestV1>,
 }
@@ -302,6 +316,7 @@ impl Mailbox {
         self.ready = false;
         self.shown = false;
         self.listed = false;
+        self.mini = false;
         self.request = None;
         self.latest = None;
     }
@@ -431,11 +446,42 @@ pub async fn music_widget_set_open_v1(
     }
 }
 #[cfg(windows)]
-fn resize_widget(window: &tauri::WebviewWindow, listed: bool) -> tauri::Result<()> {
+fn snap_widget(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    let Some(monitor) = window.current_monitor()? else { return Ok(()) };
+    let area = monitor.work_area();
+    let old = window.outer_position()?;
+    let size = window.outer_size()?;
+    let distance = (16. * window.scale_factor()?).round() as i32;
+    let snap = |point: i32, origin: i32, room: u32| {
+        let end = origin.saturating_add_unsigned(room);
+        if point <= origin.saturating_add(distance) {
+            origin
+        } else if point >= end.saturating_sub(distance) {
+            end
+        } else {
+            point
+        }
+    };
+    let x = snap(old.x, area.position.x, area.size.width.saturating_sub(size.width));
+    let y = snap(old.y, area.position.y, area.size.height.saturating_sub(size.height));
+    if (old.x, old.y) != (x, y) {
+        window.set_position(tauri::PhysicalPosition::new(x, y))?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn resize_widget(window: &tauri::WebviewWindow, listed: bool, mini: bool) -> tauri::Result<()> {
     let scale = window.scale_factor()?;
-    let width = if listed { 640. } else { 320. };
+    let width = if mini {
+        350.
+    } else if listed {
+        640.
+    } else {
+        320.
+    };
     let width = (width * scale).round() as u32;
-    let height = (500. * scale).round() as u32;
+    let height = (if mini { 136. } else { 500. } * scale).round() as u32;
     if let Some(monitor) = window.current_monitor()? {
         let area = monitor.work_area();
         let width = width.min(area.size.width).max(1);
@@ -478,7 +524,7 @@ pub async fn music_widget_exchange_v1(app: AppHandle, snapshot: MusicWidgetSnaps
             .and_then(|view| view.panel.as_ref())
             .is_some_and(|panel| panel.listed);
         if state.listed != listed {
-            if resize_widget(&window, listed).is_err() {
+            if resize_widget(&window, listed, state.mini).is_err() {
                 state.close();
                 drop(state);
                 let _ = window.destroy();
@@ -515,7 +561,20 @@ pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV
         destroy(&app);
         return Ok(true);
     }
+    #[cfg(windows)]
+    if let MusicWidgetActionV1::SetMini { enabled } = &request.action {
+        let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
+        let Some(window) = app.get_webview_window(LABEL) else { return Ok(false) };
+        let mut state = mailbox.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.shown {
+            return Ok(false);
+        }
+        resize_widget(&window, state.listed, *enabled).map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+        state.mini = *enabled;
+        return Ok(true);
+    }
     if matches!(&request.action, MusicWidgetActionV1::Drag) {
+        // Native drag completion is followed by a debounced edge snap.
         #[cfg(windows)]
         {
             let mailbox = app.try_state::<MusicWidgetMailbox>().ok_or_else(|| error("MUSIC_WIDGET_UNSUPPORTED"))?;
@@ -524,6 +583,19 @@ pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV
             }
             let Some(window) = app.get_webview_window(LABEL) else { return Ok(false) };
             window.start_dragging().map_err(|_| error("MUSIC_WIDGET_WINDOW"))?;
+            tauri::async_runtime::spawn(async move {
+                // Wait for the native move loop to settle, including mixed-DPI transitions.
+                let mut last = window.outer_position().ok();
+                for _ in 0..120 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    let Ok(pos) = window.outer_position() else { return };
+                    if Some(pos) == last {
+                        let _ = snap_widget(&window);
+                        break;
+                    }
+                    last = Some(pos);
+                }
+            });
             return Ok(true);
         }
         #[cfg(not(windows))]
@@ -558,6 +630,10 @@ pub async fn music_widget_action_v1(app: AppHandle, request: MusicWidgetRequestV
         let mut state = mailbox.0.lock().unwrap_or_else(|err| err.into_inner());
         state.shown && state.accept(request, Instant::now())
     };
+    if accepted {
+        use tauri::Emitter;
+        let _ = app.emit_to("main", "music-widget:request", ());
+    }
     // Only explicitly requested parent dialogs or native file selection bring the parent forward.
     #[cfg(windows)]
     if accepted && needs_main {
@@ -608,6 +684,7 @@ mod tests {
             order: MusicWidgetOrderV1::None,
             manual_active: true,
             rows: vec![MusicWidgetRowV1 {
+                art: None,
                 title: "synthetic".into(),
                 credits: String::new(),
                 selected: true,

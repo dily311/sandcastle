@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { observeViewport, type ViewportState } from "./viewport";
 	import { useApp } from "$/app/state.svelte";
 	import { t } from "$/i18n/index.svelte";
 
@@ -8,7 +9,7 @@
 		storyId = null,
 		channel = null,
 		thumbnail = false,
-		lazy = false,
+		lazy = true,
 		nonce = 0,
 		onstatus,
 	}: {
@@ -21,18 +22,20 @@
 		onstatus?: (status: "loading" | "ready" | "missing") => void;
 	} = $props();
 	const app = useApp();
-	const watched = typeof IntersectionObserver !== "undefined";
-	let seen = $state(false);
-	const near = $derived(!lazy || !watched || seen);
+	let priority = $state<ViewportState["priority"] | null>(null);
+	function watch(node: Element) {
+		if (!lazy) return;
+		return observeViewport(node, state => priority = state.near ? state.priority : null);
+	}
 	let found = $state<string | null | undefined>(undefined);
 
 	$effect(() => {
 		void app.personaEpoch;
 		void nonce;
 		found = undefined;
-		if (!near) return;
+		if (lazy && !priority) return;
 		onstatus?.("loading");
-		const lease = app.pictures.acquire(sha256, { storyId, channel }, { thumbnail });
+		const lease = app.pictures.acquire(sha256, { storyId, channel }, { thumbnail, priority: lazy && priority ? priority : "high" });
 		let live = true;
 		void lease.url.then(url => {
 			if (!live) return;
@@ -45,16 +48,10 @@
 		};
 	});
 
-	function watch(node: Element) {
-		if (!lazy || !watched) return;
-		const eye = new IntersectionObserver(([entry]) => entry && (seen = entry.isIntersecting), { rootMargin: "200px" });
-		eye.observe(node);
-		return () => eye.disconnect();
-	}
 </script>
 
 {#if found}
-	<img src={found} alt={t("story.picture")} draggable="false" {@attach watch} />
+	<img src={found} alt={t("story.picture")} draggable="false" loading={lazy ? "lazy" : "eager"} decoding="async" {@attach watch} />
 {:else if found === null}
 	<span class="none" {@attach watch}>{t("story.noPicture")}</span>
 {:else if lazy}
@@ -73,5 +70,7 @@
 		display: block;
 		width: 100%;
 		height: 100%;
+		min-width: var(--stroke-thin);
+		min-height: var(--stroke-thin);
 	}
 </style>

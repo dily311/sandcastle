@@ -151,8 +151,24 @@ fn monitor(win: &WebviewWindow, s: &Settings) -> Result<Area> {
 /// The host always covers its monitor's work area. The OS region must be
 /// installed before input is enabled, and a failed resize/region hides it.
 fn place(win: &WebviewWindow, a: &Area, through: bool, top: bool, layout: Layout, resize: bool) -> Result<()> {
+    if !resize {
+        return overlay::install(win, layout).then_some(()).ok_or_else(|| fail("SHIMEJI_WINDOW"));
+    }
+    // Tauri queues window mutations from async commands. Install the region and enable
+    // input together on the owning thread, after sizing the transparent host.
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let host = win.clone();
+    let area = a.clone();
+    win.run_on_main_thread(move || {
+        let _ = tx.send(mount_region(&host, &area, through, top, layout));
+    })
+    .map_err(window_error)?;
+    rx.recv_timeout(Duration::from_secs(3)).map_err(window_error)?
+}
+
+fn mount_region(win: &WebviewWindow, a: &Area, through: bool, top: bool, layout: Layout) -> Result<()> {
     overlay::guarded(
-        resize,
+        true,
         || {
             win.set_ignore_cursor_events(true).map_err(window_error)?;
             win.set_position(PhysicalPosition::new(a.left, a.top)).map_err(window_error)?;
@@ -164,6 +180,15 @@ fn place(win: &WebviewWindow, a: &Area, through: bool, top: bool, layout: Layout
         || overlay::install(win, layout).then_some(()).ok_or_else(|| fail("SHIMEJI_WINDOW")),
         || {
             win.set_ignore_cursor_events(through).map_err(window_error)?;
+            if through {
+                use windows::Win32::{
+                    Foundation::{COLORREF, HWND},
+                    UI::WindowsAndMessaging::{SetLayeredWindowAttributes, LWA_ALPHA},
+                };
+                let hwnd = win.hwnd().map_err(window_error)?;
+                // SAFETY: this is our own layered companion window, on the UI thread.
+                unsafe { SetLayeredWindowAttributes(HWND(hwnd.0), COLORREF(0), 255, LWA_ALPHA) }.map_err(window_error)?;
+            }
             win.show().map_err(window_error)
         },
         || {
@@ -752,6 +777,9 @@ pub async fn action(app: &AppHandle, state: &AppState, slot: u8, action: Action)
             if released.is_some() {
                 save(&state.app_data_dir, fleet.list())?;
             }
+        }
+        Action::ToggleMusicWidget => {
+            app.emit_to("main", "shimeji:music-widget-toggle", ()).map_err(window_error)?;
         }
         Action::ClickEnvelope => {
             if rt.settings.character_id.is_empty() {

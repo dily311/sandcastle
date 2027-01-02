@@ -306,7 +306,7 @@
 {#snippet chapters(i: number)}{#each timeline.chaptersAt(i) as chapter (chapter.seq)}<ChapterHead {story} {...chapter} at={beganAt(i)} fixed={reading || picked !== null} />{/each}{/snippet}
 
 <div class="story" class:narrow={app.layout.narrow} data-staged={backdrop ? "" : undefined} style={look} style:--below={app.layout.narrow ? `${below}px` : null}>
-	{#if backdrop}<div class="backdrop" aria-hidden="true"><Picture sha256={backdrop} /></div>{:else}<ArtSlot slot="margin" />{/if}
+	{#if backdrop}<div class="backdrop" aria-hidden="true"><Picture lazy={false} sha256={backdrop} /></div>{:else}<ArtSlot slot="margin" />{/if}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="scroller" class:past={past && !quiet && !backdrop} bind:this={scroller} {onscroll} ontouchstart={() => (touched = true)} onscrollend={() => (touched = false)} onclick={e => quiet && !(e.target as Element).closest("button, a") && (quiet = false)}>
 		<div class="sheet" data-part="sheet" {@attach follow}>

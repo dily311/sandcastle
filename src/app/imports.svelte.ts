@@ -23,6 +23,11 @@ export interface Asked {
 	replacement?: TavernImportConflictV1;
 	answer: (who: { personaId: string | null; characterId: string | null } | null) => void;
 }
+export interface ArchiveChoice {
+	file: string;
+	folders: Record<string, number>;
+	answer: (choice: "merge" | "new" | null) => void;
+}
 export interface Conflict {
 	file: string;
 	matches: TavernImportConflictV1[];
@@ -39,6 +44,7 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 	let report = $state.raw<Report | null>(null);
 	let asked = $state.raw<Asked | null>(null);
 	let conflict = $state.raw<Conflict | null>(null);
+	let scan = $state.raw<ArchiveChoice | null>(null);
 
 	async function checked(input: TavernImportInputV1_Deserialize) {
 		const matches = await commands.tavernPreviewV1(input);
@@ -56,7 +62,17 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		try {
 			const preview = await commands.tavernPreviewArchiveV1(path);
 			const decisions: TavernArchiveDecisionV1_Deserialize[] = [];
+			let mode: "merge" | "new" | null = "merge";
+			if (preview.folders && Object.keys(preview.folders).length) {
+				mode = await new Promise<"merge" | "new" | null>(answer => (scan = { file: file.name, folders: preview.folders, answer }));
+				scan = null;
+				if (!mode) return;
+			}
 			for (const row of preview.collisions) {
+				if (mode === "new") {
+					decisions.push({ key: row.key, action: "add_new", target: null });
+					continue;
+				}
 				const choice = await new Promise<Parameters<Conflict["answer"]>[0]>(answer => (conflict = { file: `${file.name} · ${row.name} (${row.key})`, matches: row.matches, kind: row.kind, answer }));
 				conflict = null;
 				decisions.push({
@@ -131,6 +147,7 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 		get asked() {
 			return asked;
 		},
+		get scan() { return scan; },
 		get conflict() {
 			return conflict;
 		},

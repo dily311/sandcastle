@@ -9,9 +9,9 @@ import { t } from "$/i18n/index.svelte";
 
 export const MAX_WIDGET_ROWS = 250;
 export const MAX_WIDGET_LISTS = 64;
-export type SongOperation = "new_playlist" | "art_replace" | "art_place" | "art_reset";
+export type SongOperation = "new_playlist" | "art_replace" | "art_place" | "art_reset" | "reveal";
 export interface SongContext { memberships: number[]; resetArt: boolean }
-export interface WidgetRow { title: string; credits: string; selected: boolean; canPlay: boolean; context: SongContext | null }
+export interface WidgetRow { art?: string | null; title: string; credits: string; selected: boolean; canPlay: boolean; context: SongContext | null }
 export interface WidgetPanel {
 	revision: string;
 	listed: boolean; shuffle: boolean; repeat: Repeat; volume: number; muted: boolean; order: Order;
@@ -116,7 +116,7 @@ export function createWidgetQueue(app: AppState, song: SongIntent) {
 			}
 			case "song_context": {
 				const item = track(action.row);
-				if (!item || !["new_playlist", "art_replace", "art_place", "art_reset"].includes(action.operation)) return false;
+				if (!item || !["new_playlist", "art_replace", "art_place", "art_reset", "reveal"].includes(action.operation)) return false;
 				if (action.operation === "art_reset" && !item.art) return false;
 				song(item, action.operation); return true;
 			}

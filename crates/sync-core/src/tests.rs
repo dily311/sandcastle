@@ -4,6 +4,52 @@ mod convergence;
 mod v18;
 
 #[tokio::test]
+async fn trash_gallery_and_purge_preserve_shared_pending_and_device_images() {
+    let home = tempfile::tempdir().unwrap();
+    let db = test_db(home.path());
+    fn hash(i: u8) -> String {
+        format!("{i:064x}")
+    }
+    db.execute_write(|tx| {
+        for i in 1..=7 {
+            tx.execute("INSERT INTO sync_blobs VALUES(?, 'image/png', 8, 1)", [hash(i)])?;
+        }
+        let assets = serde_json::json!({"assets":{"avatarBlobSha256":hash(1),"expressions":{"a":hash(2),"b":hash(3),"c":hash(4),"d":hash(5)}}});
+        tx.execute("INSERT INTO person(id,kind,name,meta_json,deleted_at,created_at,updated_at) VALUES('a','character','A',?,1,1,1)", [assets.to_string()])?;
+        tx.execute("INSERT INTO person(id,kind,name,card_json,meta_json,deleted_at,created_at,updated_at) VALUES('b','persona','B',?,?,1,1,1)", (serde_json::json!({"image":hash(6)}).to_string(),serde_json::json!({"phoneProfile":{"cover":hash(7)}}).to_string()))?;
+        tx.execute("INSERT INTO person(id,kind,name,meta_json,created_at,updated_at) VALUES('c','character','C',?,1,1)", [serde_json::json!({"avatar":hash(2)}).to_string()])?;
+        tx.execute("INSERT INTO story(id,title,persona_id,meta_json,clock_at,created_at,updated_at) VALUES('s','S','b',?,1,1,1)", [serde_json::json!({"background":hash(3)}).to_string()])?;
+        tx.execute("INSERT INTO pending_image_results(request_id,ledger_key,input_fingerprint,status,prompt,blob_sha256,created_at,updated_at) VALUES('r','l','fp','pending_attach','p',?,1,1)", [hash(5)])?;
+        let images = blobs::list_global_images(tx)?;
+        assert_eq!(images.iter().filter(|b| b.in_trash).map(|b| b.sha256.clone()).collect::<Vec<_>>(), [1,4,6,7].map(hash));
+        assert!(blob_in_use(tx, &hash(5))?);
+        Ok(())
+    }).await.unwrap();
+    let (result, mut files) = purge_trash_with_protected(
+        &db,
+        std::sync::Arc::new(memory_core::MemoryMutationHook),
+        PurgeScope::All,
+        Default::default(),
+        std::sync::Arc::new([hash(4)].into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        (result.purged_people, result.scrubbed_referenced_people),
+        (1, 1)
+    );
+    files.sort();
+    assert_eq!(files, [1, 6, 7].map(hash));
+    db.execute_read(|tx| {
+        assert!(tx.prepare("SELECT 1 FROM person WHERE id='b' AND name='[Purged]' AND card_json='{}' AND meta_json='{}'")?.exists([])?);
+        assert_eq!(blobs::list_global_images(tx)?.into_iter().map(|b| b.sha256).collect::<Vec<_>>(),[2,3,4,5].map(hash));
+        assert_eq!(deleted_blobs(tx)?.len(),3);
+        Ok(())
+    }).await.unwrap();
+    assert!(db.drain_and_close(std::time::Duration::from_secs(5)).await);
+}
+
+#[tokio::test]
 async fn pending_image_results_upgrade_from_v20_and_v21() {
     for version in [20, 21] {
         let dir = tempfile::tempdir().unwrap();

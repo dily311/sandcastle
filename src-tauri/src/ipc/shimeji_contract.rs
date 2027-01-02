@@ -37,9 +37,24 @@ impl Default for ShimejiSlotV1 {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ShimejiCustomActionV1 {
+    pub name: String,
+    pub weight: u8,
+    pub duration_ms: u32,
+    pub slot: ShimejiSlotV1,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ShimejiSpritesV1 {
+    #[serde(default)]
+    pub fall: ShimejiSlotV1,
+    #[serde(default)]
+    pub walk_left: ShimejiSlotV1,
+    #[serde(default)]
+    pub custom_actions: Vec<ShimejiCustomActionV1>,
     pub still: Option<ShimejiAssetRefV1>,
     pub walk: ShimejiSlotV1,
     pub sit: ShimejiSlotV1,
@@ -216,4 +231,5 @@ pub enum ShimejiWidgetActionV1 {
     HideTemporarily,
     Disable,
     ClickEnvelope,
+    ToggleMusicWidget,
 }

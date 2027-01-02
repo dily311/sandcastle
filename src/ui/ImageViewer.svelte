@@ -115,7 +115,7 @@
 	<div class="stage">
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="view" class:zoomed bind:this={view} onpointerdown={grab} oncontextmenu={onContext} onclick={e => e.target === e.currentTarget && !dragged && dialog?.close()}>
-			<button type="button" class="paper" aria-label={t("pictures.zoom")} aria-pressed={zoomed !== null} style:width={zoomed && `${zoomed}px`} onclick={zoom}>{#key shot.sha256}<Picture sha256={shot.sha256} storyId={shot.storyId} channel={shot.channel} />{/key}</button>
+			<button type="button" class="paper" aria-label={t("pictures.zoom")} aria-pressed={zoomed !== null} style:width={zoomed && `${zoomed}px`} onclick={zoom}>{#key shot.sha256}<Picture lazy={false} sha256={shot.sha256} storyId={shot.storyId} channel={shot.channel} />{/key}</button>
 		</div>
 		{#if total > 1}
 			<div class="turn"><IconButton icon="back" label={t("pictures.previous")} onclick={() => step(-1)} /></div>

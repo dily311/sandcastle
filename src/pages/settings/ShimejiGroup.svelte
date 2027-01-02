@@ -10,31 +10,37 @@
 	import { keyOf, poses, scales, type Pose } from "$/widget/shimeji/shimejiMachine";
 	import { t } from "$/i18n/index.svelte";
 	import { showError, showInfo } from "$/ui/notices.svelte";
+	import IconButton from "$/ui/IconButton.svelte";
+	import { sliceSheet } from "./spriteSheetSlicer";
 	import Button from "$/ui/Button.svelte";
 	import { ask } from "$/ui/asking.svelte";
-	import Icon from "$/ui/Icon.svelte";
 	import Menu from "$/ui/Menu.svelte";
 	import Select from "$/ui/Select.svelte";
 	import Switch from "$/ui/Switch.svelte";
 	import Group from "./Group.svelte";
 	import Row from "./Row.svelte";
 
-	type Slot = "still" | Pose;
-	const slots: Slot[] = ["still", ...poses];
+	type Sequence = Pose | "fall" | "walkLeft" | number;
+	type Slot = "still" | Sequence;
+	let settings = $state<Settings>();
+	const slots = $derived<Slot[]>(["still", ...poses, "walkLeft", "fall", ...(settings?.sprites.customActions ?? []).map((_, i) => i)]);
+	const slotName = (slot: Slot) => typeof slot === "number" ? settings?.sprites.customActions[slot]?.name ?? "" : t(`shimeji.${slot}`);
+	function sequence(s: Settings, slot: Sequence) {
+		return typeof slot === "number" ? s.sprites.customActions[slot].slot : s.sprites[slot];
+	}
 	const app = useApp();
 	const commands = app.commands;
 	let friends = $state.raw<Friend[]>([]);
-	let settings = $state<Settings>();
 	let selected = $state<number | null>(null);
 	let busy = $state(false);
 	let loaded = $state(false);
 	let images = $state<Record<string, Info>>({});
 	let dropTarget = $state<Slot | null>(null);
-	let drag: { pose: Pose; index: number } | null = null;
+	let drag: { pose: Sequence; index: number } | null = null;
 	const people = $derived(app.people.filter(p => p.kind === "character" && !p.deletedAtMs));
 	const available = $derived(people.filter(p => !friends.some(f => f.slot !== selected && f.settings.characterId === p.id)));
 	const nameOf = (friend: Friend) => people.find(p => p.id === friend.settings.characterId)?.name ?? t("shimeji.friendName", { number: String(friend.slot + 1) });
-	const hasArt = (s: Settings) => !!s.sprites.still || poses.some(p => s.sprites[p].frames.length);
+	const hasArt = (s: Settings) => !!s.sprites.still || [...poses, "walkLeft" as const, "fall" as const].some(p => s.sprites[p].frames.length) || s.sprites.customActions.some(a => a.slot.frames.length);
 	const character = $derived(people.find(p => p.id === settings?.characterId));
 	const art = $derived(character && assetsOf(character));
 	const choices = $derived([
@@ -48,7 +54,7 @@
 		const sprites = settings?.sprites;
 		if (!sprites) return [];
 		if (slot === "still") return sprites.still ? [sprites.still] : [];
-		return sprites[slot].frames.map(f => f.asset);
+		return sequence(settings!, slot).frames.map(f => f.asset);
 	}
 	const used = $derived([...new Set(slots.flatMap(refs).map(keyOf))].reduce((sum, key) => sum + (images[key]?.decodedBytes ?? 0), 0));
 	const missing = $derived(slots.filter(slot => refs(slot).some(a => !images[keyOf(a)])));
@@ -181,6 +187,37 @@
 		});
 	}
 
+	function custom(s: Settings, frames: Settings["sprites"]["sit"]["frames"] = []) {
+		s.sprites.customActions.push({
+			name: t("shimeji.actionName", { number: String(s.sprites.customActions.length + 1) }),
+			durationMs: 3000, weight: 20, slot: { frames, fps: 8, loopMode: true, footAnchorX: 0.5, footAnchorY: 1 },
+		});
+	}
+	function sheet(s: Settings) {
+		return run(async () => {
+			const [file] = await pick(".png,.webp", false);
+			if (!file) return;
+			const rows = await sliceSheet(file);
+			if (!rows.some(row => row.length)) throw { code: "SHIMEJI_INVALID_ASSET" };
+			const draft = structuredClone($state.snapshot(s));
+			const slots = ["sit", "walkLeft", "walk", "sleep"] as const;
+			for (const [i, row] of rows.entries()) {
+				if (!row.length) continue;
+				const frames = [];
+				for (const png of row) {
+					const info = await commands.shimejiImportAssetV1({ ext: "png", dataB64: await base64(png) });
+					images[keyOf(info.asset)] = info;
+					frames.push({ asset: info.asset, durationMs: null });
+				}
+				if (i === 0) draft.sprites.still = frames[0].asset;
+				if (i === 3 && frames.length === 2 && draft.sprites.customActions.length < 12) custom(draft, frames.splice(1));
+				draft.sprites[slots[i]].frames = frames;
+				draft.sprites[slots[i]].fps = i === 0 ? 3 : 7;
+			}
+			settings = draft;
+		});
+	}
+
 	function choose(slot: Slot, sha?: string, dropped?: File[]) {
 		return run(async () => {
 			if (!settings) return;
@@ -205,7 +242,7 @@
 			}
 			for (const item of items) images[keyOf(item.asset)] = item;
 			if (slot === "still") settings.sprites.still = items[0].asset;
-			else settings.sprites[slot].frames = items.map(({ asset }) => ({ asset, durationMs: null }));
+			else sequence(settings, slot).frames = items.map(({ asset }) => ({ asset, durationMs: null }));
 			if (settings.enabled && selected !== null) {
 				if (over) throw { code: "SHIMEJI_DECODE_BUDGET_EXCEEDED" };
 				await apply(selected, settings, true);
@@ -225,7 +262,7 @@
 		}
 	}
 
-	function reorder(e: DragEvent, slot: Pose, index: number) {
+	function reorder(e: DragEvent, slot: Sequence, index: number) {
 		if (drag?.pose !== slot || busy) return;
 		e.preventDefault();
 		e.stopPropagation();
@@ -235,15 +272,15 @@
 		}
 	}
 
-	function move(pose: Pose, from: number, to: number) {
-		const frames = settings?.sprites[pose].frames;
+	function move(pose: Sequence, from: number, to: number) {
+		const frames = settings && sequence(settings, pose).frames;
 		if (frames?.[from] && frames[to]) frames.splice(to, 0, frames.splice(from, 1)[0]);
 	}
 </script>
 
 <Group>
 	<Row label={t("shimeji.title")} help={t("shimeji.limit", { count: String(friends.length) })}>
-		<Button look="primary" disabled={!loaded || busy || friends.length >= 4} onclick={add}><Icon name="plus" small />{t("shimeji.add")}</Button>
+		<IconButton icon="plus" label={t("shimeji.add")} disabled={!loaded || busy || friends.length >= 4} onclick={add} />
 	</Row>
 	{#if loaded && !friends.length}<p>{t("shimeji.empty")}</p>{/if}
 	{#each friends as friend (friend.slot)}
@@ -266,12 +303,22 @@
 		{@const s = settings}
 		<p>{t("shimeji.format")} {t("shimeji.fallback")}</p>
 		{#if s.enabled}<p>{t("shimeji.live")}</p>{/if}
+		<Row label={t("shimeji.sheet")}><Button disabled={busy} onclick={() => sheet(s)}>{t("shimeji.asset")}</Button></Row>
 		{#each slots as slot}
-			{@const name = t(`shimeji.${slot}`)}
+			{@const name = slotName(slot)}
 			<div role="group" aria-label={name} class:target={dropTarget === slot}
 				ondragover={e => external(e, slot)} ondrop={e => external(e, slot)}
 				ondragleave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) dropTarget = null; }}>
-				<Row label={name}>
+				{#if typeof slot === "number"}
+					{@const behavior = s.sprites.customActions[slot]}
+					<div class="controls">
+						<input class="sc-pick" aria-label={t("shimeji.action")} maxlength="40" bind:value={behavior.name} disabled={busy} />
+						<label>{t("shimeji.duration")} <input class="sc-pick" type="number" min="500" max="60000" bind:value={behavior.durationMs} disabled={busy} /></label>
+						<label>{t("shimeji.weight")} <input class="sc-pick" type="number" min="0" max="100" bind:value={behavior.weight} disabled={busy} /></label>
+						<IconButton icon="trash" label={t("shimeji.remove")} disabled={busy} onclick={() => s.sprites.customActions.splice(slot, 1)} />
+					</div>
+				{/if}
+				<Row label={typeof slot === "number" ? t("shimeji.frames") : name}>
 					<div class="controls">
 						{#if slot === "still" && s.sprites.still}
 							{#if src(s.sprites.still)}<img class="portrait" draggable="false" src={src(s.sprites.still)} alt={name} />{/if}
@@ -281,8 +328,8 @@
 						<Button disabled={busy} aria-label={name + " · " + t("shimeji.asset")} onclick={() => choose(slot)}>{t("shimeji.asset")}</Button>
 					</div>
 				</Row>
-				{#if slot !== "still" && s.sprites[slot].frames.length}
-					{@const action = s.sprites[slot]}
+				{#if slot !== "still" && sequence(s, slot).frames.length}
+					{@const action = sequence(s, slot)}
 					<div class="controls">
 						{#each action.frames as frame, index}
 							<div class="frame" role="group" aria-label={name + " " + (index + 1)} draggable={!busy}
@@ -309,7 +356,8 @@
 				{/if}
 			</div>
 		{/each}
-		{#if !busy && missing.length}<p role="alert">{t("shimeji.missing", { slots: missing.map(x => t(`shimeji.${x}`)).join(", ") })}</p>{/if}
+		<Row label={t("shimeji.action")}><IconButton icon="plus" label={t("shimeji.actionAdd")} disabled={busy || s.sprites.customActions.length >= 12} onclick={() => custom(s)} /></Row>
+		{#if !busy && missing.length}<p role="alert">{t("shimeji.missing", { slots: missing.map(slotName).join(", ") })}</p>{/if}
 		{#if over}<p role="alert">{t("error.SHIMEJI_DECODE_BUDGET_EXCEEDED")}</p>{/if}
 		<Row label={t("shimeji.size")}><Select disabled={busy} label={t("shimeji.size")} value={String(s.scale)} options={scales.map(x => ({ value: String(x), label: x + "×" }))} onchange={v => s.scale = Number(v)} /></Row>
 		<Row label={t("shimeji.top")}><Switch disabled={busy} label={t("shimeji.top")} checked={s.alwaysOnTop} onchange={v => s.alwaysOnTop = v} /></Row>

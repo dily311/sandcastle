@@ -203,6 +203,8 @@ export function planFourBuckets(input: ContextPlanInput): ContextPlanResult {
 }
 
 export interface Phase1MockContext {
+	trashPerson: (id: string, restore: boolean) => void;
+	imageReferences: (includeDeleted: boolean) => string;
 	handlers: Phase1Commands;
 	getPerson: (personId: string) => PersonRecord | undefined;
 	addInternalPerson: (input: {
@@ -1471,6 +1473,18 @@ export function createPhase1MockState(requireReady: () => void): Phase1MockConte
 
 	return {
 		handlers,
+		trashPerson(id, restore) {
+			const p = people.find(p => p.id === id && p.deletedAtMs && p.name !== "[Purged]");
+			if (!p) return;
+			if (restore) p.deletedAtMs = null;
+			else Object.assign(p, { name: "[Purged]", cardJson: "{}", metaJson: "{}" });
+			bumpRevision();
+		},
+		imageReferences: includeDeleted => JSON.stringify([
+			people.filter(p => includeDeleted || !p.deletedAtMs),
+			stories.filter(s => !s.purged && (includeDeleted || !s.deletedAtMs)),
+			events.filter(e => !e.purged && (includeDeleted || !e.deleted)),
+		]),
 		getPerson: personId => {
 			const found = people.find(p => p.id === personId);
 			return found ? structuredClone(found) : undefined;

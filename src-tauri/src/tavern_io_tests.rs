@@ -26,6 +26,27 @@ async fn read<T: Send + 'static>(store: &StoryStore, work: impl FnOnce(&Tx<'_>) 
 }
 fn quiet(_: u32, _: u32) {}
 
+#[tokio::test]
+async fn zip_uses_file_stems_for_cards_with_identical_names_and_previews_folders() {
+    let root = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(root.path()).unwrap();
+    let path = root.path().join("characters.zip");
+    let card = json!({"spec":"chara_card_v2","data":{"name":"Twin","description":"same"}}).to_string();
+    zip_at(&path, &[("characters/One.json", card.as_bytes()), ("characters/Two.json", card.as_bytes())]);
+    let result = blocking(&store, move |store| {
+        let preview = preview_archive(store, &path)?;
+        assert_eq!(preview.folders.get("characters"), Some(&2));
+        assert!(preview.collisions.is_empty());
+        import_archive_checked(store, &path, &preview.fingerprint, vec![], &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.counts.characters, 2);
+    let mut names: Vec<_> = read(&store, |tx| s::list_people(tx, false)).await.into_iter().map(|p| p.name).collect();
+    names.sort();
+    assert_eq!(names, ["One", "Two"]);
+}
+
 async fn seeded(dir: &Path) -> StoryStore {
     let store = StoryStore::open_file(dir).unwrap();
     let card = t::Card {

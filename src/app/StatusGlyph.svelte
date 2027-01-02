@@ -7,7 +7,7 @@
 </script>
 <span class="glyph" aria-hidden="true">
 	{#if display.blobSha256 && display.blobSha256 !== failed}
-		{#key display.blobSha256}<Picture sha256={display.blobSha256} thumbnail onstatus={state => { if (state === "missing") failed = display.blobSha256 ?? null; }} />{/key}
+		{#key display.blobSha256}<Picture lazy={false} sha256={display.blobSha256} thumbnail onstatus={state => { if (state === "missing") failed = display.blobSha256 ?? null; }} />{/key}
 	{:else if display.emoji}<span>{display.emoji}</span>
 	{:else}<Icon name="status" small />{/if}
 </span>

@@ -1074,6 +1074,19 @@ fn digest_file(path: &Path) -> s::Result<String> {
 }
 
 /// Only name/namespace metadata is retained; each untrusted archive entry is read through the bounded parser.
+fn duplicate_personas(people: &[t::Persona]) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    people.iter().filter(|p| !seen.insert(&p.name)).map(|p| p.name.clone()).collect()
+}
+fn persona_display(persona: &t::Persona, duplicates: &HashSet<String>) -> String {
+    let stem = Path::new(&persona.avatar).file_stem().and_then(|s| s.to_str()).unwrap_or_default().trim();
+    if duplicates.contains(&persona.name) && !stem.is_empty() {
+        stem.to_owned()
+    } else {
+        persona.name.clone()
+    }
+}
+
 fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiveCollisionV1>> {
     if archive.is_charx() {
         let charx = archive.charx().map_err(parse_error)?;
@@ -1100,7 +1113,10 @@ fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiv
             return Err(PARSE);
         }
         match kind {
-            UserFile::Character | UserFile::Lorebook | UserFile::Preset | UserFile::Regex | UserFile::QuickReply => {
+            // The archive owner is its filename. No need to inflate a PNG and parse the
+            // embedded card twice just to discover a display name during preview.
+            UserFile::Character => rows.push(scan_row(key, "character", entry.stem().into())),
+            UserFile::Lorebook | UserFile::Preset | UserFile::Regex | UserFile::QuickReply => {
                 if let Ok(decoded) = archive
                     .read(&entry)
                     .map_err(parse_error)
@@ -1128,15 +1144,20 @@ fn scan_archive(archive: &mut Source, path: &Path) -> s::Result<Vec<TavernArchiv
     }
     let mut avatars = HashSet::new();
     let mut names = HashSet::new();
+    let mut persona_rows = Vec::new();
     for entry in personas_file.iter().chain(&settings) {
         if let Ok(people) = archive.read(entry).and_then(|b| t::parse_personas(&b)) {
             for p in people {
                 if avatars.insert(p.avatar.clone()) {
                     names.insert(p.name.clone());
-                    rows.push(scan_row(persona_key(&p.avatar), "persona", p.name));
+                    persona_rows.push(p);
                 }
             }
         }
+    }
+    let duplicates = duplicate_personas(&persona_rows);
+    for p in persona_rows {
+        rows.push(scan_row(persona_key(&p.avatar), "persona", persona_display(&p, &duplicates)));
     }
     if let Some(entry) = &settings {
         if let Ok(Some(_)) = archive.read(entry).and_then(|b| t::settings_regex_source(&b)) {
@@ -1196,6 +1217,7 @@ fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Re
     {
         known.entry(("chat".into(), story.title.clone())).or_default().push(chat_conflict(tx, &story)?);
     }
+    // Same names inside one archive are distinct sources.
     let mut counts = HashMap::new();
     for row in &rows {
         *counts.entry((row.kind.clone(), row.name.clone())).or_insert(0usize) += 1;
@@ -1210,15 +1232,29 @@ fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Re
         row.matches.sort_by(|a, b| a.id.cmp(&b.id));
         row.matches.dedup_by(|a, b| a.id == b.id);
     }
-    rows.retain(|r| !r.matches.is_empty() || counts.get(&(r.kind.clone(), r.name.clone())).is_some_and(|n| *n > 1));
+    rows.retain(|r| {
+        !r.matches.is_empty() || (!matches!(r.kind.as_str(), "character" | "persona") && counts.get(&(r.kind.clone(), r.name.clone())).is_some_and(|n| *n > 1))
+    });
     Ok(rows)
 }
 
 pub fn preview_archive(store: &StoryStore, path: &Path) -> s::Result<TavernArchivePreviewV1> {
     let fingerprint = digest_file(path)?;
-    let rows = scan_archive(&mut open(path)?, path)?;
+    let mut archive = open(path)?;
+    let mut folders = std::collections::BTreeMap::new();
+    if !archive.is_charx() {
+        for entry in archive.entries.iter().filter(|entry| entry.user_file().is_some()) {
+            let folder = entry.path[..entry.path.len() - 1].join("/");
+            *folders.entry(if folder.is_empty() { "/".into() } else { folder }).or_default() += 1;
+        }
+    }
+    let rows = scan_archive(&mut archive, path)?;
     let collisions = Handle::current().block_on(store.db.execute_read(move |tx| collisions_for(tx, rows)))?;
-    Ok(TavernArchivePreviewV1 { fingerprint, collisions })
+    Ok(TavernArchivePreviewV1 {
+        fingerprint,
+        collisions,
+        folders,
+    })
 }
 
 fn validate_decisions(preview: &TavernArchivePreviewV1, choices: Vec<TavernArchiveDecisionV1>) -> s::Result<Decisions> {
@@ -1527,10 +1563,8 @@ impl FolderImport<'_> {
         Ok(())
     }
     fn character(&mut self, archive: &mut Source, entry: &t::ArchiveEntry, images: Vec<(String, t::ArchiveEntry)>) -> s::Result<String> {
-        let decoded = decode(archive.read(entry).map_err(parse_error)?, entry.stem(), ("global", None))?;
-        if decoded.person.is_none() {
-            return Err(PARSE);
-        }
+        let mut decoded = decode(archive.read(entry).map_err(parse_error)?, entry.stem(), ("global", None))?;
+        decoded.person.as_mut().ok_or(PARSE)?.name = entry.stem().to_owned();
         let mut taken = HashSet::new();
         let mut staged = vec![];
         for (label, image) in images {
@@ -1597,10 +1631,7 @@ impl FolderImport<'_> {
             }
         }
         let mut ids = HashMap::new();
-        let mut counts = HashMap::new();
-        for p in &personas {
-            *counts.entry(p.name.clone()).or_insert(0usize) += 1;
-        }
+        let duplicates = duplicate_personas(&personas);
         for persona in personas {
             let key = persona_key(&persona.avatar);
             if self.skip(&key, &persona.name) {
@@ -1616,7 +1647,13 @@ impl FolderImport<'_> {
                 images.extend(self.keep(entry.name(), result)?.map(|blob| (ImageSlot::Avatar, blob)));
             }
             let missing_avatar = (images.is_empty() && !persona.avatar.trim().is_empty()).then_some(persona.avatar.as_str());
-            let result = self.persona(&persona.name, &persona.description, images, self.overwrite(&key), missing_avatar);
+            let result = self.persona(
+                &persona_display(&persona, &duplicates),
+                &persona.description,
+                images,
+                self.overwrite(&key),
+                missing_avatar,
+            );
             let id = self.keep(&persona.name, result)?;
             if id.is_some() && missing_avatar.is_some() {
                 self.out
@@ -1624,7 +1661,7 @@ impl FolderImport<'_> {
                     .warnings
                     .push(format!("{}: source avatar unavailable; persona imported without that image.", persona.name));
             }
-            if counts.get(&persona.name) != Some(&1) {
+            if duplicates.contains(&persona.name) {
                 ids.insert(persona.name, None);
             } else {
                 ids.entry(persona.name).or_insert(id);

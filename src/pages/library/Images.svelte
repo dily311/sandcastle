@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { displayDate } from "$/ui/time";
 	import { styleOf, styleData } from "$/app/imageStyles";
-	import type { BlobRecordV1 as Kept } from "$/lib/bindings";
+	import Badge from "$/ui/Badge.svelte";
+	import type { BlobRecordV1_Serialize as Kept, PersonRecordV1_Serialize as Person } from "$/lib/bindings";
 	import { pick, saveFile } from "$/app/files";
 	import { createShape } from "$/app/shape.svelte";
 	import { useApp } from "$/app/state.svelte";
@@ -20,7 +21,7 @@
 	import ListTools from "$/ui/ListTools.svelte";
 	import { byName } from "$/app/listing.svelte";
 	import { opened } from "$/ui/overlays";
-	import { assetsOf, chapterNotesOf, parse } from "$/app/people";
+	import { assetsOf, chapterNotesOf, parse, phoneProfileOf } from "$/app/people";
 	import { statusDisplaysOf } from "$/app/statusDisplays";
 	import { stickersOf } from "$/pages/story/rendered";
 	import Picture from "$/ui/Picture.svelte";
@@ -40,12 +41,20 @@
 	/** The one that is seen large. */
 	let open = $state<string | null>(null);
 
+	let trashed = $state.raw(new Map<string, Person>());
+	let revision = 0;
 	$effect(() => {
+		void app.people;
 		void load();
+		return () => { revision++; };
 	});
 	async function load() {
+		const request = ++revision;
 		try {
-			[kept] = await Promise.all([app.commands.blobListImagesV1(), app.library.load()]);
+			const [images, people] = await Promise.all([app.commands.blobListImagesV1(), app.commands.storyListPeopleV1(true), app.library.load()]);
+			if (request !== revision) return;
+			trashed = new Map(people.filter(p => p.deletedAtMs !== null && p.name !== "[Purged]").map(p => [p.id, p]));
+			kept = images;
 		} catch (error) {
 			showError(t("error.load"), error);
 		}
@@ -57,11 +66,12 @@
 		const found = new Map<string, { where: FolderWhere; name: string; owner: string }[]>();
 		let owner = "";
 		const note = (sha: string | null, where: FolderWhere, name: string) => sha && found.set(sha, [...(found.get(sha) ?? []), { where, name, owner }]);
-		for (const p of app.people) {
+		for (const p of [...app.people, ...trashed.values()]) {
 			owner = p.id;
 			const { avatar, background, expressions } = assetsOf(p);
 			const kind = p.kind === "persona" ? "personas" : "characters";
 			note(avatar, kind, p.name);
+			note(phoneProfileOf({ metaJson: "{}" }, p).cover, kind, p.name);
 			note(background, kind, t("pictures.background", { name: p.name }));
 			for (const e of expressions) note(e.blobSha256, kind, `${p.name} · ${e.label}`);
 			for (const d of statusDisplaysOf(p) ?? []) note(d.blobSha256 ?? null, kind, p.name);
@@ -85,6 +95,8 @@
 	});
 	const nameOf = (k: Kept) => [...new Set(uses.get(k.sha256)?.map(u => u.name))].join(", ") || displayDate(Number(k.createdAt), language(), { year: "numeric", month: "numeric", day: "numeric" });
 	const shape = createShape("images", "cards");
+	// The trash owns these references until restore or permanent deletion.
+	const protectedImage = (k: Kept) => k.inTrash || uses.get(k.sha256)?.some(u => trashed.has(u.owner));
 	interface Kin {
 		id: string;
 		where: FolderWhere;
@@ -102,7 +114,7 @@
 		for (const k of kept ?? []) {
 			const used = uses.get(k.sha256);
 			if (!used) put(REST, "rest", t("library.imageOf.rest"), k);
-			else for (const u of used) put(u.owner, u.where, app.person(u.owner)?.name ?? app.library.get(u.owner)?.name ?? app.story(u.owner)?.title ?? u.name, k);
+			else for (const u of used) put(u.owner, u.where, trashed.get(u.owner)?.name ?? app.person(u.owner)?.name ?? app.library.get(u.owner)?.name ?? app.story(u.owner)?.title ?? u.name, k);
 		}
 		return [...made.values()].sort((a, b) => Number(a.id === REST) - Number(b.id === REST) || byName(a.name, b.name));
 	});
@@ -120,6 +132,7 @@
 	let inside = $state<string | null>(null);
 	const folder = $derived(folders.find(f => f.id === inside));
 	const matching = $derived((folder?.pictures ?? []).filter(k => nameOf(k).toLocaleLowerCase().includes(words)));
+	const selectable = $derived(matching.filter(k => !protectedImage(k)));
 	const at = $derived(matching.findIndex(k => k.sha256 === open));
 	const enter = (id: string | null) => ([inside, query, most, picked] = [id, "", PAGE, null]);
 	function enterGroup(kind: PeopleWhere | null) {
@@ -217,16 +230,17 @@
 {#snippet uploadControl()}<IconButton icon="plus" label={t(uploading ? "people.importing" : "card.upload")} disabled={uploading} onclick={() => upload()} />{/snippet}
 {#snippet picking()}
 	{@const marks = picked!}
-	<PickBar count={marks.size} all={marks.size === matching.length} body={t("library.deleteImagesBody")} onall={() => (marks.size === matching.length ? marks.clear() : matching.forEach(k => marks.add(k.sha256)))} ondelete={() => ((picked = null), void removeAll([...marks]))} onclose={() => (picked = null)} />
+	{@const all = selectable.length > 0 && selectable.every(k => marks.has(k.sha256))}
+	<PickBar count={marks.size} {all} body={t("library.deleteImagesBody")} onall={() => (selectable.forEach(k => all ? marks.delete(k.sha256) : marks.add(k.sha256)))} ondelete={() => ((picked = null), void removeAll([...marks]))} onclose={() => (picked = null)} />
 {/snippet}
 {#if folder}
-	<ListTools search={t("library.searchImages")} bind:query onpick={() => (picked = new SvelteSet())} picking={picked ? picking : undefined} end={folder.id === REST ? uploadControl : undefined}>
-		{#snippet title()}<IconButton icon="back" label={t("library.toFolders")} onclick={back} /><h2>{folder.name} <small>{folder.pictures.length}</small></h2>{/snippet}
+	<ListTools search={t("library.searchImages")} bind:query onpick={folder.pictures.every(protectedImage) ? undefined : () => (picked = new SvelteSet())} picking={picked ? picking : undefined} end={folder.id === REST ? uploadControl : undefined}>
+		{#snippet title()}<IconButton icon="back" label={t("library.toFolders")} onclick={back} /><h2>{folder.name} <small>{folder.pictures.length}</small></h2>{#if trashed.has(folder.id)}<Badge tone="warn">{t("library.inTrash")}</Badge>{/if}{/snippet}
 	</ListTools>
 	{#if matching.length}
 		<ul class="cards" aria-label={folder.name}>
 			{#each matching.slice(0, most) as k (k.sha256)}
-				<li><button type="button" class="shot" class:picked={picked?.has(k.sha256)} aria-pressed={picked ? picked.has(k.sha256) : undefined} aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => press(k)}><Picture sha256={k.sha256} thumbnail lazy /></button><small>{nameOf(k)}</small></li>
+				<li><button type="button" class="shot" disabled={!!picked && !!protectedImage(k)} class:picked={picked?.has(k.sha256)} aria-pressed={picked ? picked.has(k.sha256) : undefined} aria-label={t("pictures.open", { name: nameOf(k) })} onclick={() => press(k)}><Picture sha256={k.sha256} thumbnail lazy /></button><small>{nameOf(k)}</small>{#if k.inTrash && !trashed.has(folder.id)}<Badge tone="warn">{t("library.inTrash")}</Badge>{/if}</li>
 			{/each}
 		</ul>
 		{#if matching.length > most}<div><Button onclick={() => (most += PAGE)}>{t("library.moreImages")}</Button></div>{/if}
@@ -239,7 +253,7 @@
 		<ul class={shape.now.layout} class:sc-rows={shape.now.layout === "list"} style:--width-tile={shape.tile} aria-label={selectedGroup?.name ?? t("library.image")}>
 			{#each shown as f (f.id)}
 				<li>
-					<button type="button" class="open" onclick={() => !group && isPeople(f.where) ? enterGroup(f.where) : enter(f.id)}>{#if shape.now.layout === "cards"}<Folder pictures={f.pictures.map(k => k.sha256)} />{:else}<Icon name="folder" />{/if}<b>{f.name}</b><small>{f.pictures.length}</small></button>
+					<button type="button" class="open" onclick={() => !group && isPeople(f.where) ? enterGroup(f.where) : enter(f.id)}>{#if shape.now.layout === "cards"}<Folder pictures={f.pictures.map(k => k.sha256)} />{:else}<Icon name="folder" />{/if}<b>{f.name}</b>{#if trashed.has(f.id)}<Badge tone="warn">{t("library.inTrash")}</Badge>{/if}<small>{f.pictures.length}</small></button>
 				</li>
 			{/each}
 		</ul>
@@ -252,7 +266,7 @@
 	<ImageViewer shot={{ sha256: shot.sha256, label: nameOf(shot) }} {at} total={matching.length} onstep={by => (open = matching[(at + by + matching.length) % matching.length].sha256)} onclose={() => (open = null)}
 		items={[
 			{ label: t("common.save"), icon: "download", run: () => void save(shot) },
-			{ label: t("stories.deleteConfirm"), icon: "trash", danger: true, separated: true, run: () => void removeOne(shot) },
+			...(protectedImage(shot) ? [] : [{ label: t("stories.deleteConfirm"), icon: "trash" as const, danger: true, separated: true, run: () => void removeOne(shot) }]),
 		]}
 	/>
 {/if}

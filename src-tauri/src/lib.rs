@@ -437,7 +437,7 @@ pub fn run() {
             );
 
             let drain_hook = story_store::composite_drain(mgr.clone(), domain.db.clone());
-            let trash_db = domain.db.clone();
+            let trash_store = domain.clone();
             let trash_logger = init_ctrl.logger.clone();
             let sched_store = domain.clone();
             let watched = domain.clone();
@@ -484,7 +484,7 @@ pub fn run() {
                     retention_days: story_core::DEFAULT_TRASH_RETENTION_DAYS,
                     now: story_core::now_ms(),
                 };
-                match story_core::purge_trash(&trash_db, Arc::new(memory_core::MemoryMutationHook), scope, Default::default()).await {
+                match trash_store.operation().await.purge(scope, Default::default()).await {
                     Ok(res) if res.purged_stories + res.purged_people + res.purged_library_items + res.scrubbed_referenced_people > 0 => {
                         trash_logger.info(
                             "trash",

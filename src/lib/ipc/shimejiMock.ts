@@ -4,7 +4,7 @@ const slot = (): Slot => ({ frames: [], fps: 12, loopMode: true, footAnchorX: 0.
 const defaults = (characterId: string, at: number): Settings => ({
 	enabled: false, characterId, scale: 1, clickThrough: false, alwaysOnTop: true, reducedMotion: false,
 	placement: { monitorKey: "", relX: 1 - at * 0.2, relY: 1 },
-	sprites: { still: null, walk: slot(), sit: slot(), sleep: slot() },
+	sprites: { still: null, fall: slot(), walkLeft: slot(), customActions: [], walk: slot(), sit: slot(), sleep: slot() },
 });
 type Actions = Pick<typeof commands, Extract<keyof typeof commands, `shimeji${string}`>>;
 export function createShimejiMock(): Actions {
@@ -16,7 +16,7 @@ export function createShimejiMock(): Actions {
 	function snapshot() {
 		const size = 160 * (widget().scale ?? 1);
 		const sprite = { left, top: 900 - size, width: size, height: size };
-		const menu = menuSide ? { left: menuSide === "right" ? left + size : left - 176, top: 716, width: 176, height: 184 } : null;
+		const menu = menuSide ? { left: menuSide === "right" ? left + size : left - 212, top: 648, width: 212, height: 252 } : null;
 		return {
 			layout: { width: 1600, height: 900, sprite, menuSide, menu },
 			physics: { motion, perched: false, layoutSeq },
@@ -43,7 +43,7 @@ export function createShimejiMock(): Actions {
 		shimejiSettingsSetV1: async (at, next) => {
 			const friend = get(at);
 			if (next.characterId && next.characterId !== friend.settings.characterId && saved.some(f => f.slot !== at && f.settings.characterId === next.characterId)) throw { code: "SHIMEJI_DUPLICATE_FRIEND" };
-			if (next.enabled && !next.sprites.still && ![next.sprites.walk, next.sprites.sit, next.sprites.sleep].some(p => p.frames.length)) throw { code: "SHIMEJI_NO_VALID_ASSET" };
+			if (next.enabled && !next.sprites.still && ![next.sprites.walk, next.sprites.sit, next.sprites.sleep, next.sprites.walkLeft, next.sprites.fall, ...(next.sprites.customActions ?? []).map(a => a.slot)].some(p => p?.frames.length)) throw { code: "SHIMEJI_NO_VALID_ASSET" };
 			friend.settings = { ...(structuredClone(next) as Settings), placement: friend.settings.placement };
 			revision++;
 			return list();

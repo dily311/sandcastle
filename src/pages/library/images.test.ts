@@ -23,6 +23,30 @@ const openImages = async (transport: ReturnType<typeof createMockTransport>) => 
 };
 
 describe("image library", () => {
+	it("keeps a trashed character folder until purge and preserves a shared portrait", async () => {
+		const transport = createMockTransport();
+		const api = transport.commands;
+		const put = async (name: string) => (await api.blobPutV1({ mimeType: "image/png", dataB64: btoa(name) })).sha256;
+		const shared = await put("shared");
+		const own = await put("own");
+		for (const targetId of ["person-me", "person-yuna"]) {
+			await api.personSetAssetsV1({ targetId, avatarBlobSha256: shared, backgroundBlobSha256: targetId === "person-yuna" ? own : null, expressions: [] });
+		}
+		await api.storySoftDeleteV1("person", ["person-yuna"], null, null);
+		const images = await api.blobListImagesV1();
+		expect(images.find(i => i.sha256 === shared)?.inTrash).toBe(false);
+		expect(images.find(i => i.sha256 === own)?.inTrash).toBe(true);
+		const root = await openImages(transport);
+		await fireEvent.click(root.getByRole("button", { name: /^캐릭터/ }));
+		await fireEvent.click(await screen.findByRole("button", { name: /Yuna.*휴지통에 있음/ }));
+		expect(screen.getAllByText("휴지통에 있음")).toHaveLength(1);
+		expect(within(screen.getByRole("list", { name: "Yuna" })).getAllByRole("listitem")).toHaveLength(2);
+		await api.trashPurgeV1({ scope: "all" }, null, null);
+		const remaining = (await api.blobListImagesV1()).map(i => i.sha256);
+		expect(remaining).toContain(shared);
+		expect(remaining).not.toContain(own);
+	}, 30000);
+
 	it("groups individual persona and character folders under separate categories and keeps the existing people filter", async () => {
 		const transport = createMockTransport();
 		for (const id of ["person-me", "person-yuna"]) {

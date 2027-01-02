@@ -2,7 +2,9 @@
 	import { onMount } from "svelte";
 	import { commands, type ShimejiWidgetActionV1 as Action, type ShimejiPhysicsViewV1 as Physics, type ShimejiWidgetLayoutV1_Serialize as Layout, type ShimejiWidgetRectV1 as Rect } from "$/lib/bindings";
 	import { setLanguage, t } from "$/i18n/index.svelte";
-	import { advance, durationFor, scales, type Pose } from "./shimejiMachine";
+	import Icon from "$/ui/Icon.svelte";
+	import type { ShimejiSpritesV1_Serialize as Sprites } from "$/lib/bindings";
+	import { advance, durationFor, scales, randomAction, type Pose } from "./shimejiMachine";
 	import { Playback } from "./playback";
 
 	let canvas: HTMLCanvasElement;
@@ -13,6 +15,9 @@
 	let menuChanging = false;
 	let pointer: number | null = null;
 	let finishing = false, moveQueued = false;
+	let actions = $state.raw<Sprites["customActions"]>([]);
+	let custom = -1;
+	let fallSince = 0;
 	let pose: Pose = "walk";
 	let duration = durationFor(pose);
 	let since = performance.now(), facing = -1;
@@ -27,6 +32,7 @@
 	function applyLayout(next: Layout | null, state: Physics) {
 		if (state.layoutSeq < physics.layoutSeq) return;
 		if (physics.motion === "falling" && state.motion === "grounded") change("sit");
+		if (state.motion === "falling" && physics.motion !== "falling") fallSince = performance.now();
 		physics = state;
 		layout = next;
 	}
@@ -57,10 +63,11 @@
 			+ ";width:" + percent(rect.width, layout.width) + ";height:" + percent(rect.height, layout.height);
 	}
 
-	function change(next: Pose) {
+	function change(next: Pose, index = -1) {
+		custom = index;
 		if (next === "walk" && pose !== "walk") facing = Math.random() < 0.5 ? -1 : 1;
 		pose = next;
-		duration = durationFor(next);
+		duration = actions[index]?.durationMs ?? durationFor(next);
 		since = performance.now();
 	}
 
@@ -79,14 +86,16 @@
 		try {
 			if (physics.motion === "grounded") {
 				const next = reduced ? "sit" : advance(pose, performance.now() - since, duration);
-				if (next !== pose) change(next);
+				if (custom >= 0) {
+					if (performance.now() - since >= duration) change("walk");
+				} else if (next !== pose) change(next, !reduced && next === "sit" ? randomAction(actions) : -1);
 			}
 			const intent = pose === "walk" && !reduced ? (facing < 0 ? "left" : "right") : "rest";
 			const result = await send({ kind: "tick", intent });
 			if (epoch !== cycle || paused()) return;
 			if (result?.turned) facing *= -1;
-			const visual = physics.motion === "falling" ? "fall" : pose;
-			active = playing.draw(canvas, visual, Math.max(0, performance.now() - since), facing, reduced);
+			const visual = physics.motion === "falling" ? "fall" : custom >= 0 ? custom : pose;
+			active = playing.draw(canvas, visual, Math.max(0, performance.now() - (visual === "fall" ? fallSince : since)), facing, reduced);
 		} catch { /* A transient rendering error should only cost one frame. */ }
 		finally {
 			if (epoch === cycle && !paused()) {
@@ -137,6 +146,7 @@
 				if (disposed || !usable) return;
 				playing?.close();
 				playing = current;
+				actions = view.sprites.customActions ?? [];
 				revision = view.revision;
 				change(freeze ? "sit" : "walk");
 				resume();
@@ -188,14 +198,14 @@
 			resume();
 		}
 	}
-	async function closeMenu() {
+	async function closeMenu(restart = true) {
 		if (!menu || menuChanging) return;
 		menuChanging = true;
 		try {
 			await send({ kind: "closeMenu" });
 		} finally {
 			menuChanging = false;
-			if (!menu && !disposed) resume();
+			if (restart && !menu && !disposed) resume();
 		}
 	}
 	async function toggleMenu(e: MouseEvent) {
@@ -212,10 +222,12 @@
 			if (!menu && !disposed) resume();
 		}
 	}
-	async function select(action: Action) {
+	async function select(action: Action | number) {
 		if (menuChanging) return;
-		await closeMenu();
-		await send(action);
+		await closeMenu(false);
+		if (menu) return;
+		if (typeof action === "number") change("sit", action);
+		else await send(action);
 		resume();
 	}
 	function keydown(e: KeyboardEvent) {
@@ -238,17 +250,20 @@
 	</div>
 	{#if menu}
 		<div class="menu" style={rectStyle(layout?.menu)} role="group" aria-label={t("shimeji.widgetMenu")} data-side={menu} oncontextmenu={toggleMenu}>
-			<header><button class="close" aria-label={t("shimeji.closeMenu")} onclick={closeMenu}>{t("common.close")} ×</button></header>
+			<header>{t("shimeji.size")}<button class="close" aria-label={t("shimeji.closeMenu")} onclick={() => closeMenu()}><Icon name="close" small /></button></header>
 			<div class="options">
-				<div class="group-label">{t("shimeji.size")}</div>
 				<section aria-label={t("shimeji.size")}>
 					{#each scales as size}
 						<button aria-pressed={scale === size} onclick={() => select({ kind: "setScale", scale: size })}>{size}×</button>
 					{/each}
 				</section>
-				<button onclick={() => select({ kind: "hideTemporarily" })}>{t("shimeji.hide")}</button>
-				<button onclick={() => select({ kind: "setClickThrough" })}>{t("shimeji.through")}</button>
-				<button onclick={() => select({ kind: "disable" })}>{t("shimeji.stop")}</button>
+				{#each actions as a, i}
+					{#if a.slot.frames.length}<button onclick={() => select(i)}><Icon name="play" small />{a.name}</button>{/if}
+				{/each}
+				<button onclick={() => select({ kind: "toggleMusicWidget" })}><Icon name="music" small />{t("music.widget")}</button>
+				<button onclick={() => select({ kind: "hideTemporarily" })}><Icon name="hidden" small />{t("shimeji.hide")}</button>
+				<button onclick={() => select({ kind: "setClickThrough" })}><Icon name="target" small />{t("shimeji.through")}</button>
+				<button class="stop" onclick={() => select({ kind: "disable" })}><Icon name="stop" small />{t("shimeji.stop")}</button>
 			</div>
 		</div>
 	{/if}
@@ -267,13 +282,13 @@
 	.letter { position: absolute; top: var(--space-4); right: var(--space-4); width: var(--size-avatar-item); padding: var(--space-4); color: var(--color-accent-text); }
 	svg { display: block; }
 	.menu { position: absolute; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box; pointer-events: auto; }
-	header { flex: none; display: flex; justify-content: flex-end; padding: var(--space-2); border-bottom: var(--stroke-thin) solid var(--color-line); }
-	.close { min-height: var(--height-control-small); padding-inline: var(--space-8); }
-	.options { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-2); overflow: auto; padding: var(--space-4); }
-	.group-label { color: var(--color-text-soft); font: var(--text-caption); padding-inline: var(--space-4); }
-	.options button { min-height: var(--space-20); padding-inline: var(--space-8); text-align: left; border-radius: var(--radius-small); font: var(--text-body); }
-	section { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); padding-bottom: var(--space-4); border-bottom: var(--stroke-thin) solid var(--color-line); }
-	.options section button { min-height: var(--space-20); padding-inline: var(--space-2); text-align: center; font: var(--text-caption); }
-	section button[aria-pressed="true"] { background: var(--color-accent-soft); }
+	header { flex: none; display: flex; align-items: center; justify-content: space-between; padding: var(--space-6) var(--space-10); color: var(--color-text-soft); font: var(--text-caption); }
+	.close { display: grid; place-items: center; width: var(--height-control-small); height: var(--height-control-small); border-radius: var(--radius-small); }
+	.options { flex: 1; min-height: 0; display: grid; align-content: start; gap: var(--space-2); overflow: auto; padding: 0 var(--space-6) var(--space-6); }
+	.options button { display: flex; align-items: center; gap: var(--space-8); min-height: var(--height-control); padding-inline: var(--space-8); text-align: left; border-radius: var(--radius-small); font: var(--text-body); overflow-wrap: anywhere; }
+	.options .stop { color: var(--color-danger-text); }
+	section { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: var(--space-2); margin-bottom: var(--space-4); background: var(--color-sunken); border-radius: var(--radius-control); }
+	.options section button { min-height: var(--height-control-small); justify-content: center; padding: 0; font: var(--text-caption); }
+	section button[aria-pressed="true"] { background: var(--color-card); color: var(--color-accent-text); }
 	.menu button:hover, .menu button:focus-visible { background: var(--color-hover); }
 </style>

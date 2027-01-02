@@ -4,7 +4,7 @@ import type {
 	BackupRestoreModeV1,
 	BackupRestoreResultV1,
 	BlobDataV1,
-	BlobRecordV1,
+	BlobRecordV1_Serialize as BlobRecordV1,
 	IpcErrorV1,
 	SyncConflictActionV1,
 	SyncConfigureInputV1_Deserialize,
@@ -70,6 +70,7 @@ export interface Phase6Fixtures {
 }
 
 export const phase6Fixtures: Phase6Fixtures = JSON.parse(phase6Golden);
+phase6Fixtures.blobRecord.inTrash = false;
 
 type Phase6Commands = Pick<
 	typeof commands,
@@ -235,6 +236,7 @@ interface MockBackupArchive {
 export function createPhase6MockHandlers(
 	requireStoryReady: () => void,
 	bridge: Phase2TaskBridge,
+	imageReferences: (includeDeleted: boolean) => Promise<string>,
 ): Phase6Commands {
 	const status: SyncStatusV1_Serialize = structuredClone(phase6Fixtures.syncStatus);
 	// Secrets are hashed only — raw passphrase/OAuth tokens are never stored in status or returned.
@@ -259,6 +261,7 @@ export function createPhase6MockHandlers(
 	const seedSha = sha256HexBytes(seedBytes);
 	blobs.set(seedSha, {
 		record: {
+			inTrash: false,
 			sha256: seedSha,
 			mimeType: "text/plain",
 			byteLen: seedBytes.length,
@@ -525,6 +528,7 @@ export function createPhase6MockHandlers(
 				return structuredClone(existing.record);
 			}
 			const record: BlobRecordV1 = {
+				inTrash: false,
 				sha256,
 				mimeType,
 				byteLen: bytes.length,
@@ -540,7 +544,10 @@ export function createPhase6MockHandlers(
 
 		blobListImagesV1: async () => {
 			requireStoryReady();
-			return [...blobs.values()].map(b => structuredClone(b.record)).filter(r => r.mimeType.startsWith("image/")).reverse();
+			const [live, all] = await Promise.all([imageReferences(false), imageReferences(true)]);
+			return [...blobs.values()].filter(({ record }) => record.mimeType.startsWith("image/")).map(({ record }) => ({
+				...record, inTrash: all.includes(record.sha256) && !live.includes(record.sha256),
+			})).reverse();
 		},
 
 		blobDeleteV1: async sha256 => {

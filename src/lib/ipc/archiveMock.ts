@@ -46,7 +46,7 @@ export function createArchiveMockHandlers(requireStoryReady: () => void, metaOf:
 	const steps: VariableStepV1_Serialize[] = [];
 	let nextOrdinal = 0;
 	return {
-		tavernPreviewArchiveV1: async () => ({ fingerprint: "mock-archive", collisions: [] }),
+		tavernPreviewArchiveV1: async () => ({ fingerprint: "mock-archive", folders: {}, collisions: [] }),
 		tavernImportArchiveCheckedV1: async input => {
 			requireStoryReady();
 			return { kind: input.sourcePath.endsWith(".charx") ? "charx" : "user_folder", createdPersonIds: ["mock-imported-person"], createdRegexItemIds: [], createdStoryIds: [], counts: counts(1) };

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { BlobRecordV1, PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
+	import type { BlobRecordV1_Serialize as BlobRecordV1, PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
 	import Heading from "$/ui/Heading.svelte";

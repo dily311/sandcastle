@@ -8,7 +8,10 @@
 use crate::*;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 pub const DEFAULT_TRASH_RETENTION_DAYS: u32 = 30;
 const DAY_MS: i64 = 86_400_000;
@@ -447,7 +450,7 @@ fn purge_single_person(tx: &Transaction<'_>, id: &str) -> Result<(bool, bool)> {
     if person_has_references(tx, id)? {
         // Still referenced by live historical events/stories: scrub PII in place cleanly.
         tx.execute(
-            "UPDATE person SET name = '[Purged]', card_json = '{}', updated_at = ?2 WHERE id = ?1",
+            "UPDATE person SET name = '[Purged]', card_json = '{}', meta_json = '{}', updated_at = ?2 WHERE id = ?1",
             params![id, now_ms()],
         )?;
         Ok((false, true))
@@ -526,6 +529,19 @@ pub async fn purge_trash(
     scope: PurgeScope,
     fence: VisibilityFence,
 ) -> Result<TrashPurgeResult> {
+    purge_trash_with_protected(db, hook, scope, fence, Arc::default())
+        .await
+        .map(|(result, _)| result)
+}
+
+/// Return only files whose database deletion committed. Device-only covers are not in SQLite.
+pub async fn purge_trash_with_protected(
+    db: &StoryDbActor,
+    hook: Arc<dyn EventMutationHook>,
+    scope: PurgeScope,
+    fence: VisibilityFence,
+    protected: Arc<BTreeSet<String>>,
+) -> Result<(TrashPurgeResult, Vec<String>)> {
     let (items, held) = db
         .execute_read(move |tx| {
             fence.check_restore_first(tx)?;
@@ -537,16 +553,34 @@ pub async fn purge_trash(
         })
         .await?;
     let mut total = TrashPurgeResult::default();
+    let mut discarded = Vec::new();
     for (seen, item) in items {
         let hook = hook.clone();
-        total += db
-            .execute_write(move |tx| {
-                held.check_restore_first(tx)?;
-                purge_if_still_trashed(tx, hook.as_ref(), &item, seen)
-            })
-            .await?;
+        let protected = protected.clone();
+        let (result, files) = db.execute_write(move |tx| {
+            held.check_restore_first(tx)?;
+            let candidates = if item.entity_kind == "person" && sync_v8_installed(tx)? && tx.prepare("SELECT 1 FROM sqlite_master WHERE name='deleted_blobs'")?.exists([])? {
+                tx.query_row("SELECT card_json,meta_json FROM person WHERE id=? AND deleted_at IS NOT NULL AND name <> '[Purged]'", [&item.id],
+                    |r| Ok(extract_blob_hashes(&[&r.get::<_,String>(0)?, &r.get::<_,String>(1)?]))).optional()?.unwrap_or_default()
+            } else { BTreeSet::new() };
+            let result = purge_if_still_trashed(tx, hook.as_ref(), &item, seen)?;
+            let mut files = Vec::new();
+            if result.skipped == 0 {
+                for sha in candidates.difference(&protected) {
+                    if !tx.prepare_cached("SELECT 1 FROM sync_blobs WHERE sha256=? AND mime_type LIKE 'image/%'")?.exists([sha])? { continue; }
+                    match delete_blob(tx,sha) {
+                        Ok(()) => files.push(sha.clone()),
+                        Err(StoryCoreError::Domain("BLOB_IN_USE" | "BLOB_NOT_FOUND")) => {}
+                        Err(err) => return Err(err),
+                    }
+                }
+            }
+            Ok((result, files))
+        }).await?;
+        total += result;
+        discarded.extend(files);
     }
-    Ok(total)
+    Ok((total, discarded))
 }
 
 /// Purges only while the item is the same trashed copy that was seen at `seen`.

@@ -5,7 +5,7 @@ export function createMusicWidgetMock(): Actions {
 	let snapshot: Awaited<ReturnType<typeof commands.musicWidgetPollV1>>["snapshot"] = null;
 	const stored = (next: Parameters<typeof commands.musicWidgetExchangeV1>[0]): NonNullable<typeof snapshot> => ({
 		...next, art: next.art ?? null,
-		panel: next.panel ? { ...next.panel, chosen: next.panel.chosen ?? null, current: next.panel.current ?? null, rows: next.panel.rows.map(row => ({ ...row, context: row.context ?? null })) } : null,
+		panel: next.panel ? { ...next.panel, chosen: next.panel.chosen ?? null, current: next.panel.current ?? null, rows: next.panel.rows.map(row => ({ ...row, art: row.art ?? null, context: row.context ?? null })) } : null,
 	});
 	return {
 		musicWidgetSetOpenV1: async (next, initial) => { snapshot = next && initial ? stored(initial) : null; return open = next; },

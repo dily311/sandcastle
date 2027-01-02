@@ -145,6 +145,7 @@ impl story_core::EventMutationHook for StoreMutationHook {
 
 #[derive(Clone)]
 pub struct StoryStore {
+    logger: crate::diag::logger::DiagLogger,
     pub(crate) assistant: Arc<crate::story_assistant::StoryAssistantRegistry>,
     pub(crate) epub: Arc<crate::epub::EpubSessionRegistry>,
     pub(crate) blob_grant_epoch: Arc<AtomicU64>,
@@ -229,6 +230,36 @@ impl StoryStore {
         store
     }
 
+    pub(crate) async fn purge(&self, scope: story_core::PurgeScope, fence: story_core::VisibilityFence) -> Result<story_core::TrashPurgeResult> {
+        let dir = self.data_dir.clone();
+        let protected = tokio::task::spawn_blocking(move || crate::music::protected_music_blobs(&dir))
+            .await
+            .map_err(|_| story_core::StoryCoreError::Unavailable)??;
+        let (result, files) = story_core::purge_trash_with_protected(&self.db, self.hook.clone(), scope, fence, Arc::new(protected)).await?;
+        if !files.is_empty() {
+            let dir = self.data_dir.clone();
+            let logger = self.logger.clone();
+            // Serialize the final registration check and discard with the database writer.
+            if self
+                .db
+                .execute_read(move |tx| {
+                    let mut registered = tx.prepare("SELECT 1 FROM sync_blobs WHERE sha256=?")?;
+                    for sha in files {
+                        if !registered.exists([&sha])? && sync_core::blobs::discard(&dir, &sha).is_err() {
+                            logger.warn("blobs", "A purged picture left its file behind");
+                        }
+                    }
+                    Ok(())
+                })
+                .await
+                .is_err()
+            {
+                self.logger.warn("blobs", "Could not finish purged picture cleanup");
+            }
+        }
+        Ok(result)
+    }
+
     pub(crate) fn sync_context(&self) -> sync_core::config::Context {
         sync_core::config::Context {
             db: self.db.clone(),
@@ -254,6 +285,7 @@ impl StoryStore {
         let pending_drafts_epoch = Arc::new(AtomicU64::new(0));
         db.track_change_epochs(blob_grant_epoch.clone(), pending_drafts_epoch.clone())?;
         Ok(Self {
+            logger: Default::default(),
             assistant: Default::default(),
             epub: Default::default(),
             blob_grant_epoch,
@@ -305,8 +337,11 @@ pub async fn open_after_tasks_with_settings(
     settings: Arc<crate::app_settings::AppSettingsService>,
 ) -> Result<StoryStore> {
     let result = match StoryStore::open_with_settings(dir, settings) {
-        Ok(store) => match crate::generation::initialize(mgr, &store).await {
-            Ok(()) => Ok(store),
+        Ok(mut store) => match crate::generation::initialize(mgr, &store).await {
+            Ok(()) => {
+                store.logger = ctrl.logger.clone();
+                Ok(store)
+            }
             Err(err) => {
                 record_cleanup(ctrl, mgr.shutdown(SHUTDOWN_DEADLINE).await);
                 if !store.db.drain_and_close(SHUTDOWN_DEADLINE).await {

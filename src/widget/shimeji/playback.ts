@@ -50,7 +50,8 @@ export class Playback {
 
 	async load(): Promise<LoadResult> {
 		const { still } = this.sprites;
-		const refs = [...(still ? [still] : []), ...poses.flatMap(p => this.sprites[p].frames.map(f => f.asset))];
+		const slots = [...poses.map(p => this.sprites[p]), this.sprites.walkLeft, this.sprites.fall, ...this.sprites.customActions.map(a => a.slot)];
+		const refs = [...(still ? [still] : []), ...slots.flatMap(slot => slot.frames.map(f => f.asset))];
 		const unique = new Map(refs.map(asset => [keyOf(asset), asset]));
 		let degraded = false;
 		for (const [key, asset] of unique) {
@@ -103,6 +104,10 @@ export class Playback {
 	}
 
 	draw(canvas: HTMLCanvasElement, pose: VisualPose, elapsed: number, facing: number, reduced: boolean) {
+		if (pose === "walk" && facing < 0 && !reduced && this.sprites.walkLeft.frames.some(f => this.images.has(keyOf(f.asset)))) {
+			pose = "walkLeft";
+			facing = 1;
+		}
 		const slot = choose(this.sprites, pose, reduced, a => this.images.has(keyOf(a)));
 		if (!slot) return false;
 		const frames = slot.frames.flatMap(f => this.images.get(keyOf(f.asset)) ?? []);
@@ -110,8 +115,8 @@ export class Playback {
 		const active = !slot.frozen && frames.length > 1;
 		const frame = frames[active ? frameAt(elapsed, durations, slot.loopMode) : 0];
 		const size = canvas.width;
-		const bob = pose === "walk" && !reduced && frames.length === 1
-			? Math.abs(Math.sin(elapsed / 180)) * (size * 0.035) : 0;
+		const stride = (pose === "walk" || pose === "walkLeft") && !reduced && frames.length === 1;
+		const bob = stride ? (1 - Math.cos(elapsed / 90)) * size * 0.005 : 0;
 		if (this.last === frame && facing === this.facing && pose === this.pose && bob === this.bob) return active;
 
 		const ctx = canvas.getContext("2d");
@@ -127,6 +132,11 @@ export class Playback {
 		try {
 			ctx.clearRect(0, 0, size, size);
 			if (facing < 0) { ctx.translate(size, 0); ctx.scale(-1, 1); }
+			if (stride) {
+				ctx.translate(size / 2, size);
+				ctx.rotate(Math.sin(elapsed / 180) * 0.024);
+				ctx.translate(-size / 2, -size);
+			}
 			ctx.drawImage(img, x, y, width, height);
 			this.last = frame;
 			this.facing = facing;

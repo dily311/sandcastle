@@ -89,9 +89,19 @@ function encodeBase64Utf8(text: string): string {
 	return btoa(binary);
 }
 
-export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasCommands {
+export function createExtrasMockHandlers(
+	requireStoryReady: () => void,
+	phase1: import("./phase1Mock").Phase1MockContext,
+	pictures: Pick<typeof commands, "blobListImagesV1" | "blobDeleteV1">,
+	imageReferences: (includeDeleted: boolean) => Promise<string>,
+): ExtrasCommands {
 	const castByStory = new Map<string, CastMemberV1[]>();
-	const trash: TrashItemV1[] = [];
+	const list = async (retention: number | null = null): Promise<TrashItemV1[]> =>
+		(await phase1.handlers.storyListPeopleV1(true)).flatMap(p => {
+			if (!p.deletedAtMs || p.name === "[Purged]") return [];
+			const after = Number(p.deletedAtMs) + (retention ?? 30) * 86400000;
+			return [{ entityKind: "person", id: p.id, label: p.name, deletedAtMs: p.deletedAtMs, purgeAfterMs: String(after), expired: after <= Date.now() }];
+		});
 	const snsPostsByStory = new Map<string, SnsFeedPostV1_Serialize[]>();
 	const chaptersByStory = new Map<string, ChapterMarkerV1[]>();
 	let seqCounter = 100;
@@ -103,16 +113,17 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 		},
 		trashListV1: async (_retentionDays: number | null): Promise<TrashItemV1[]> => {
 			requireStoryReady();
-			return structuredClone(trash);
+			return list(_retentionDays);
 		},
 		trashRestoreV1: async (entityKind: TrashEntityKindV1, id: string): Promise<null> => {
 			requireStoryReady();
-			const idx = trash.findIndex(t => t.entityKind === entityKind && t.id === id);
-			if (idx >= 0) trash.splice(idx, 1);
+			if (entityKind === "person") phase1.trashPerson(id, true);
 			return null;
 		},
 		trashPurgeV1: async (input: TrashPurgeInputV1_Deserialize): Promise<TrashPurgeResultV1> => {
 			requireStoryReady();
+			const trash = await list(input.scope === "expired" ? input.retentionDays ?? null : null);
+			const candidates = new Set<string>();
 			let purgedStories = 0;
 			let purgedPeople = 0;
 			let purgedLibraryItems = 0;
@@ -125,9 +136,19 @@ export function createExtrasMockHandlers(requireStoryReady: () => void): ExtrasC
 						: item.expired);
 				if (!match) continue;
 				if (item.entityKind === "story") purgedStories++;
-				else if (item.entityKind === "person") purgedPeople++;
+				else if (item.entityKind === "person") {
+					const person = phase1.getPerson(item.id);
+					for (const hash of JSON.stringify([person?.cardJson, person?.metaJson]).match(/[0-9a-f]{64}/g) ?? []) candidates.add(hash);
+					phase1.trashPerson(item.id, false);
+					purgedPeople++;
+				}
 				else purgedLibraryItems++;
-				trash.splice(i, 1);
+			}
+			if (candidates.size) {
+				const refs = await imageReferences(true);
+				for (const { sha256 } of await pictures.blobListImagesV1()) {
+					if (candidates.has(sha256) && !refs.includes(sha256)) await pictures.blobDeleteV1(sha256);
+				}
 			}
 			return {
 				purgedStories,

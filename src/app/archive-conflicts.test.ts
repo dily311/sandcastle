@@ -5,13 +5,16 @@ import { createImports } from "./imports.svelte";
 it("collects all archive collision decisions before any import writes", async () => {
 	const transport = createMockTransport();
 	const target = { id: "old", name: "Aria", updatedAtMs: "42" };
-	const preview = vi.spyOn(transport.commands, "tavernPreviewArchiveV1").mockResolvedValue({ fingerprint: "test", collisions: [
+	const preview = vi.spyOn(transport.commands, "tavernPreviewArchiveV1").mockResolvedValue({ fingerprint: "test", folders: { characters: 1, "chats/aria": 1 }, collisions: [
 		{ key: "entry:characters/aria.json", name: "Aria", kind: "character", matches: [target] },
 		{ key: "entry:chats/aria/talk.jsonl", name: "Talk", kind: "chat", matches: [{ id: "story-old", name: "Talk", updatedAtMs: "42" }] },
 	] });
 	const write = vi.spyOn(transport.commands, "tavernImportArchiveCheckedV1");
 	const imports = createImports(transport, async () => {});
 	const pending = imports.run(false, [new File(["PK"], "archive.zip")]);
+	await vi.waitFor(() => expect(imports.scan?.folders.characters).toBe(1));
+	expect(write).not.toHaveBeenCalled();
+	imports.scan!.answer("merge");
 	await vi.waitFor(() => expect(imports.conflict).toBeTruthy());
 	expect(preview).toHaveBeenCalledTimes(1);
 	expect(write).not.toHaveBeenCalled();
@@ -25,6 +28,25 @@ it("collects all archive collision decisions before any import writes", async ()
 		{ key: "entry:characters/aria.json", action: "overwrite", target },
 		{ key: "entry:chats/aria/talk.jsonl", action: "skip", target: null },
 	]);
+});
+
+it("can skip a scanned ZIP or keep all files without opening conflict dialogs", async () => {
+	const transport = createMockTransport();
+	vi.spyOn(transport.commands, "tavernPreviewArchiveV1").mockResolvedValue({
+		fingerprint: "test", folders: { characters: 1 }, collisions: [{ key: "entry:characters/aria.json", name: "Aria", kind: "character", matches: [] }],
+	});
+	const write = vi.spyOn(transport.commands, "tavernImportArchiveCheckedV1");
+	const imports = createImports(transport, async () => {});
+	for (const answer of [null, "new"] as const) {
+		const pending = imports.run(false, [new File(["PK"], "archive.zip")]);
+		await vi.waitFor(() => expect(imports.scan).toBeTruthy());
+		expect(write).not.toHaveBeenCalled();
+		imports.scan!.answer(answer);
+		await pending;
+		expect(imports.conflict).toBeNull();
+	}
+	expect(write).toHaveBeenCalledTimes(1);
+	expect(write.mock.calls[0][0].decisions).toEqual([{ key: "entry:characters/aria.json", action: "add_new", target: null }]);
 });
 
 it("does not fall back to legacy archive import if preview is unsupported", async () => {

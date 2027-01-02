@@ -8,6 +8,7 @@ export interface PictureScope {
 export interface PictureOptions {
 	/** Small enough for a grid. Opening it large asks for the whole picture again. */
 	thumbnail?: boolean;
+	priority?: "high" | "normal";
 }
 /** An address that stays good until it is let go. */
 export interface PictureLease {
@@ -73,7 +74,8 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 	const known = new Map<string, Entry>();
 	/** Let go by everyone, oldest first. */
 	const idle = new Set<Entry>();
-	const waiting: (() => void)[] = [];
+	const waiting = new Map<Entry, () => void>();
+	const urgent = new Set<Entry>();
 	let reading = 0;
 	let destroyed = false;
 
@@ -85,6 +87,8 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 	function drop(entry: Entry) {
 		if (known.get(entry.key) === entry) known.delete(entry.key);
 		idle.delete(entry);
+		waiting.delete(entry);
+		urgent.delete(entry);
 		if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
 		entry.objectUrl = null;
 		entry.settle(null);
@@ -99,15 +103,22 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 		}
 	}
 	function next() {
-		while (reading < most.reading && waiting.length) waiting.shift()!();
+		while (reading < most.reading && waiting.size) {
+			const entry = urgent.values().next().value ?? waiting.keys().next().value!;
+			const run = waiting.get(entry)!;
+			waiting.delete(entry);
+			urgent.delete(entry);
+			run();
+		}
 	}
 	function errorCodeOf(error: unknown): string | null {
 		return error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : null;
 	}
 	const NO_THUMB_FALLBACK = new Set(["BLOB_NOT_FOUND", "UNAUTHORIZED", "STALE_VISIBILITY_EPOCH"]);
 
-	function read(entry: Entry, sha256: string, scope: PictureScope, thumbnail: boolean) {
-		waiting.push(async () => {
+	function read(entry: Entry, sha256: string, scope: PictureScope, thumbnail: boolean, priority: PictureOptions["priority"]) {
+		if (priority === "high") urgent.add(entry);
+		waiting.set(entry, async () => {
 			if (!current(entry) || entry.refs === 0) {
 				if (current(entry)) drop(entry);
 				return;
@@ -155,7 +166,7 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 		next();
 	}
 
-	function acquire(sha256: string, scope: PictureScope = {}, { thumbnail = false }: PictureOptions = {}): PictureLease {
+	function acquire(sha256: string, scope: PictureScope = {}, { thumbnail = false, priority = "normal" }: PictureOptions = {}): PictureLease {
 		if (destroyed) return { url: Promise.resolve(null), release() {} };
 		const key = keyOf(sha256, scope, thumbnail);
 		let entry = known.get(key);
@@ -174,9 +185,10 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 			known.set(key, made);
 			entry = made;
 			entry.refs++;
-			read(made, sha256, scope, thumbnail);
+			read(made, sha256, scope, thumbnail, priority);
 		} else {
 			entry.refs++;
+			if (priority === "high" && waiting.has(entry)) urgent.add(entry);
 			idle.delete(entry);
 		}
 		const held = entry;
@@ -188,7 +200,8 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 				released = true;
 				held.refs--;
 				if (held.refs > 0 || !current(held)) return;
-				idle.add(held);
+				if (waiting.has(held)) return drop(held);
+			idle.add(held);
 				trim();
 			},
 		};
@@ -208,7 +221,8 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
-			waiting.length = 0;
+			waiting.clear();
+			urgent.clear();
 			for (const entry of known.values()) {
 				if (entry.objectUrl) URL.revokeObjectURL(entry.objectUrl);
 				entry.objectUrl = null;
@@ -224,7 +238,7 @@ export function createPictures(commands: typeof Commands, epoch: () => number = 
 				idleBytes: sum(idle),
 				activeBytes: sum(known.values()) - sum(idle),
 				reading,
-				waiting: waiting.length,
+				waiting: waiting.size,
 			};
 		},
 	};

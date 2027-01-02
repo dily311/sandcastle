@@ -10,7 +10,7 @@ export interface Snapshot {
 	position: number; duration: number; canPlay: boolean; canPause: boolean; canSkip: boolean; canSeek: boolean;
 	art: string | null; theme: string; language: string; panel: WidgetPanel | null;
 }
-export type Action = { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "drag" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null }
+export type Action = { kind: "set_mini"; enabled: boolean } | { kind: "visible_rows"; revision: string; indices: number[] } | { kind: "play" } | { kind: "pause" } | { kind: "previous" } | { kind: "next" } | { kind: "close" } | { kind: "drag" } | { kind: "set_always_on_top"; enabled: boolean } | { kind: "seek"; seconds: number | null }
 	| { kind: "set_volume"; volume: number } | { kind: "set_muted"; muted: boolean } | { kind: "set_shuffle"; enabled: boolean } | { kind: "set_repeat"; repeat: Repeat } | { kind: "set_order"; order: Order } | { kind: "set_listed"; enabled: boolean }
 	| { kind: "stop" } | { kind: "add_files" } | { kind: "manage" } | { kind: "choose_queue"; revision: string; index: number } | { kind: "play_row"; revision: string; index: number }
 	| { kind: "add_to_playlist"; revision: string; row: number; playlist: number } | { kind: "song_context"; revision: string; row: number; operation: SongOperation };

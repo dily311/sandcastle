@@ -173,6 +173,9 @@ pub fn stage(data_dir: &Path, hash: &str, bytes: &[u8]) -> Result<()> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Blob {
+    // A local gallery attribute, never part of backup or sync manifests.
+    #[serde(skip)]
+    pub in_trash: bool,
     pub sha256: String,
     pub mime_type: String,
     pub byte_len: usize,
@@ -182,6 +185,7 @@ impl Blob {
     /// Writes the content. The blob counts as stored once `register` commits.
     pub fn stage(data_dir: &Path, mime_type: &str, bytes: &[u8]) -> Result<Self> {
         let blob = Self {
+            in_trash: false,
             sha256: sha(bytes),
             mime_type: mime_type.into(),
             byte_len: bytes.len(),
@@ -208,6 +212,7 @@ impl Blob {
     }
     fn row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
         Ok(Self {
+            in_trash: false,
             sha256: r.get(0)?,
             mime_type: r.get(1)?,
             byte_len: r.get::<_, u32>(2)? as usize,
@@ -266,11 +271,16 @@ pub fn list_global_images(tx: &Transaction<'_>) -> Result<Vec<Blob>> {
     };
     let mut stmt = tx.prepare(sql)?;
     let rows = stmt.query_map([], Blob::row)?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut images = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    let trash = story_core::trashed_picture_hashes(tx)?;
+    for image in &mut images {
+        image.in_trash = trash.contains(&image.sha256);
+    }
+    Ok(images)
 }
 
 fn record(b: &Blob) -> Value {
-    json!({"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()})
+    json!({"inTrash":b.in_trash,"sha256":b.sha256,"byteLen":b.byte_len,"mimeType":b.mime_type,"createdAt":b.created_at.to_string()})
 }
 
 impl Context {

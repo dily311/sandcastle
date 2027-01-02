@@ -1,7 +1,12 @@
 import type { ShimejiSpritesV1_Serialize as Sprites, ShimejiAssetRefV1 as Asset } from "$/lib/bindings";
 
 export type Pose = "walk" | "sit" | "sleep";
-export type VisualPose = Pose | "fall";
+export type VisualPose = Pose | "fall" | "walkLeft" | number;
+export function randomAction(actions: Sprites["customActions"], random = Math.random) {
+	const weight = (a: Sprites["customActions"][number]) => a.slot.frames.length ? a.weight : 0;
+	let point = random() * (100 + actions.reduce((sum, a) => sum + weight(a), 0));
+	return actions.findIndex(a => (point -= weight(a)) < 0);
+}
 export const poses: Pose[] = ["walk", "sit", "sleep"];
 export const scales = [0.75, 1, 1.25, 1.5];
 export const keyOf = (asset: Asset) => asset.source + ":" + asset.sha256;
@@ -20,8 +25,8 @@ export function advance(pose: Pose, elapsed: number, duration: number, random = 
 }
 
 export function choose(s: Sprites, pose: VisualPose, reduced: boolean, available: (asset: Asset) => boolean) {
-	if (!reduced && pose !== "fall") {
-		const slot = s[pose];
+	const slot = typeof pose === "number" ? s.customActions[pose]?.slot : s[pose];
+	if (!reduced && slot) {
 		const frames = slot.frames.filter(f => available(f.asset));
 		if (frames.length) return { ...slot, frames, frozen: false };
 	}
@@ -34,7 +39,7 @@ export function choose(s: Sprites, pose: VisualPose, reduced: boolean, available
 		};
 	}
 	if (seated) return { ...s.sit, frames: [seated], frozen: reduced };
-	for (const slot of [s.walk, s.sleep]) {
+	for (const slot of [s.walk, s.sleep, s.walkLeft, s.fall, ...s.customActions.map(a => a.slot)]) {
 		const frame = slot.frames.find(f => available(f.asset));
 		if (frame) return { ...slot, frames: [frame], frozen: reduced };
 	}

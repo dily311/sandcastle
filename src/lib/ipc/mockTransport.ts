@@ -242,7 +242,12 @@ export function createMockTransport(initial: MockFixtures = {}) {
 	const phase3Handlers = createPhase3MockHandlers(requireStoryReady, phase1State);
 	const phase4Handlers = createPhase4MockHandlers(requireStoryReady, phase1State, taskBridge);
 	const phase5Handlers = createPhase5MockHandlers(requireStoryReady, phase1State, taskBridge);
-	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge);
+	const imageReferences = async (includeDeleted: boolean): Promise<string> => JSON.stringify([
+		phase1State.imageReferences(includeDeleted),
+		await mock.libraryListV1(null, includeDeleted),
+		await mock.musicLibraryGetV1(),
+	]);
+	const phase6Handlers = createPhase6MockHandlers(requireStoryReady, taskBridge, imageReferences);
 	const notifyHandlers = createNotifyMockHandlers();
 
 	// The preview has no native listener or secret store. Never simulate a successful pairing.
@@ -419,7 +424,15 @@ export function createMockTransport(initial: MockFixtures = {}) {
 		...notifyHandlers,
 		...createShimejiMock(),
 		...createMusicWidgetMock(),
-		...createExtrasMockHandlers(requireStoryReady),
+		...createExtrasMockHandlers(requireStoryReady, phase1State, phase6Handlers, imageReferences),
+		storySoftDeleteV1: async (...args) => {
+			const result = await phase1State.handlers.storySoftDeleteV1(...args);
+			if (args[0] === "person" && (await mock.appSettingsGetV1()).deletePermanently) {
+				await mock.trashPurgeV1({ scope: "items", items: args[1].map(id => ({ entityKind: "person", id })) }, null, null);
+				result.permanent = true;
+			}
+			return result;
+		},
 		...createHostMockHandlers(() => mock),
 		...createGameMockHandlers(() => mock, phase1State.setEventMeta),
 		...createPagesMockHandlers(() => mock),

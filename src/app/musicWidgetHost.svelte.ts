@@ -1,3 +1,5 @@
+import { isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { AppState } from "./state.svelte";
 import { handleWidgetAction, snapshotOf } from "./musicWidget";
 import { createWidgetArt } from "./musicWidgetArt";
@@ -19,7 +21,15 @@ export function musicWidgetMenuItems(app: AppState): MenuItem[] {
 export function connectMusicWidget(app: AppState, songs: () => SongActions | undefined = () => undefined) {
 	const host = createHost(app, songs);
 	hosts.set(app, host);
-	return () => { hosts.delete(app); void host.close(); };
+	const listeners = isTauri() ? [
+		listen("shimeji:music-widget-toggle", () => { if (hosts.get(app) === host) void toggleMusicWidget(app); }),
+		listen("music-widget:request", () => { if (hosts.get(app) === host) void host.tick(); }),
+	] : [];
+	return () => {
+		hosts.delete(app);
+		for (const off of listeners) void off.then(remove => remove());
+		void host.close();
+	};
 }
 export function guardMusicWidget(app: AppState) {
 	const identity = app.persona?.id ?? null;
@@ -34,10 +44,19 @@ function createHost(app: AppState, songs: () => SongActions | undefined) {
 		const round = seq;
 		songs()?.runWidget(track, operation, () => round === seq && active && current());
 	});
+	let artRevision = "";
+	const thumbnails = new Map<number, ReturnType<typeof createWidgetArt>>();
+	function clearRows() {
+		for (const thumb of thumbnails.values()) thumb.reset();
+		thumbnails.clear();
+	}
 	const snapshot = () => {
 		const view = snapshotOf(app.music, art.read());
-		const { panel, full, allLocal } = queue.model();
-		view.panel = panel;
+		const { panel, full, allLocal, rows } = queue.model();
+		if (!panel.listed || panel.revision !== artRevision) clearRows();
+		view.panel = thumbnails.size ? { ...panel, rows: panel.rows.map((row, index) => ({
+			...row, art: thumbnails.get(index)?.read(rows[index]) ?? null,
+		})) } : panel;
 		if (!app.music.manualCurrent && !app.music.manualQueue.length && allLocal && full.length) view.canPlay = true;
 		return view;
 	};
@@ -59,6 +78,7 @@ function createHost(app: AppState, songs: () => SongActions | undefined) {
 		releaseKeepAlive?.();
 		releaseKeepAlive = undefined;
 		art.reset();
+		clearRows();
 		songs()?.cancelWidget();
 		seq++;
 		active = false;
@@ -87,7 +107,23 @@ function createHost(app: AppState, songs: () => SongActions | undefined) {
 			if (round !== seq || !active) return;
 			if (!result.open) return clear();
 			if (!current()) return void close();
-			if (result.request && !queue.handle(result.request)) handleWidgetAction(app.music, result.request);
+			const request = result.request;
+			if (request?.action.kind === "visible_rows") {
+				const { revision, indices } = request.action;
+				const { panel, rows } = queue.model();
+				if (panel.listed && panel.revision === revision && request.epoch === String(app.music.switchGen)) {
+					artRevision = revision;
+					for (const [i, thumb] of thumbnails) if (!indices.includes(i)) { thumb.reset(); thumbnails.delete(i); }
+					for (const i of indices.slice(0, 24)) if (rows[i] && !thumbnails.has(i)) {
+						const thumb = createWidgetArt(app, 56);
+						thumbnails.set(i, thumb);
+						thumb.read(rows[i]);
+					}
+				}
+			} else if (request) {
+				if (!queue.handle(request)) handleWidgetAction(app.music, request);
+				if (request.action.kind === "set_listed") queueMicrotask(() => void tick());
+			}
 		} catch {
 			if (round === seq) void close();
 		} finally { exchanging = false; }
@@ -124,5 +160,5 @@ function createHost(app: AppState, songs: () => SongActions | undefined) {
 		} catch (error) { clear(); showError(t("music.widget"), error); }
 		finally { busy = false; }
 	}
-	return { toggle, close, changed };
+	return { toggle, close, changed, tick };
 }

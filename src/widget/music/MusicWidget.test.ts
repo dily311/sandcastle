@@ -122,8 +122,36 @@ it("widget has the full shared playback controls, bounded queue selection and co
 		await fireEvent.click(await screen.getByRole("menuitemradio", { name: "Synthetic list" }));
 		expect(action).toHaveBeenLastCalledWith({ epoch: "2", action: { kind: "add_to_playlist", revision: "1", row: 0, playlist: 0 } });
 		await fireEvent.contextMenu(screen.getByText("Synthetic"));
-		await fireEvent.click(await screen.findByRole("menuitem", { name: "개인 음악 정지" }));
-		expect(action).toHaveBeenLastCalledWith({ epoch: "2", action: { kind: "stop" } });
+		expect(screen.queryByRole("menuitem", { name: "개인 음악 정지" })).toBeNull();
+		expect(screen.getByRole("menuitem", { name: "원래 폴더에서 보기" })).toBeInTheDocument();
+		await fireEvent.click(await screen.findByRole("menuitem", { name: "미니 플레이어" }));
+		expect(action).toHaveBeenLastCalledWith({ epoch: "", action: { kind: "set_mini", enabled: true } });
+		expect(screen.queryByRole("region", { name: "재생목록" })).toBeNull();
 		expect(screen.queryByRole("button", { name: "개인 음악 정지" })).toBeNull();
+	} finally { rendered.unmount(); vi.useRealTimers(); }
+});
+it("requests artwork only for visible rows and refreshes the request when the list scrolls", async () => {
+	vi.useFakeTimers();
+	const rows = ["One", "Two", "Three"].map(title => ({ ...panel.rows[0], title, selected: false }));
+	poll.mockReset().mockResolvedValue({ snapshot: { ...snapshot, panel: { ...panel, rows, listed: true } }, alwaysOnTop: false });
+	action.mockReset().mockResolvedValue(true);
+	const rendered = render(MusicWidget);
+	try {
+		await vi.advanceTimersByTimeAsync(0);
+		await tick();
+		const list = rendered.container.querySelector("ol")!;
+		let offset = 0;
+		list.getBoundingClientRect = () => new DOMRect(0, 0, 100, 50);
+		list.querySelectorAll<HTMLElement>("[data-widget-row]").forEach((row, index) => {
+			row.getBoundingClientRect = () => new DOMRect(0, index * 50 - offset, 100, 50);
+		});
+		await vi.advanceTimersByTimeAsync(100);
+		expect(action).toHaveBeenLastCalledWith({ epoch: "2", action: { kind: "visible_rows", revision: "1", indices: [0] } });
+		offset = 75;
+		await fireEvent.scroll(list);
+		await vi.advanceTimersByTimeAsync(100);
+		expect(action).toHaveBeenLastCalledWith({ epoch: "2", action: { kind: "visible_rows", revision: "1", indices: [1, 2] } });
+		await vi.advanceTimersByTimeAsync(600);
+		expect(action).toHaveBeenCalledTimes(2);
 	} finally { rendered.unmount(); vi.useRealTimers(); }
 });

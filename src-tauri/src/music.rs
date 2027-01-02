@@ -550,6 +550,21 @@ pub struct MusicService {
     scans: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
+impl MusicLibraryV1 {
+    pub(crate) fn protected_blobs(&self) -> std::collections::BTreeSet<String> {
+        self.tracks.iter().filter_map(|track| track.art.as_ref()?.blob_sha256.clone()).collect()
+    }
+}
+
+// Never assume an unreadable library has no covers.
+pub(crate) fn protected_music_blobs(dir: &Path) -> io::Result<std::collections::BTreeSet<String>> {
+    match File::open(dir.join(FILE_NAME)) {
+        Ok(file) => Ok(serde_json::from_reader::<_, MusicLibraryV1>(file.take(MAX_JSON as u64 + 1))?.protected_blobs()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e),
+    }
+}
+
 impl MusicService {
     pub fn new_unloaded(dir: &Path) -> Self {
         Self {

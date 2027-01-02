@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { MusicArtV1 as Look, MusicTrackV1_Serialize as Track } from "$/lib/bindings";
+	import { showError } from "$/ui/notices.svelte";
 	import { t } from "$/i18n/index.svelte";
 	import AlbumArt from "$/ui/AlbumArt.svelte";
 	import Button from "$/ui/Button.svelte";
@@ -31,6 +32,7 @@
 			case "new_playlist": widgetGuard = live; first = of.id; break;
 			case "art_place": widgetGuard = live; [track, look] = [of, of.art ?? WHOLE]; break;
 			case "art_replace": void replace(of, live); break;
+			case "reveal": void app.commands.musicRevealTrackV1(of.id).catch(error => showError(t("music.ioError"), error)); break;
 			case "art_reset": void music.setArt(of.id, null); break;
 		}
 	}

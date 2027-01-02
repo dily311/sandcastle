@@ -29,6 +29,7 @@ pub struct TavernArchivePreviewV1 {
     /// SHA-256 of the staged archive bytes, not its host file path.
     pub fingerprint: String,
     pub collisions: Vec<TavernArchiveCollisionV1>,
+    pub folders: std::collections::BTreeMap<String, u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

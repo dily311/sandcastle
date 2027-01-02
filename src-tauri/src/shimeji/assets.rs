@@ -213,12 +213,15 @@ pub async fn read(state: &AppState, asset: Asset) -> Result<Info> {
     info(asset, &ext, &bytes)
 }
 
+fn slots(s: &Settings) -> impl Iterator<Item = &ipc::ShimejiSlotV1> {
+    let art = &s.sprites;
+    [&art.walk, &art.walk_left, &art.sit, &art.sleep, &art.fall]
+        .into_iter()
+        .chain(art.custom_actions.iter().map(|action| &action.slot))
+}
+
 fn references(s: &Settings) -> impl Iterator<Item = &Asset> {
-    s.sprites.still.iter().chain(
-        [&s.sprites.walk, &s.sprites.sit, &s.sprites.sleep]
-            .into_iter()
-            .flat_map(|slot| slot.frames.iter().map(|f| &f.asset)),
-    )
+    s.sprites.still.iter().chain(slots(s).flat_map(|slot| slot.frames.iter().map(|f| &f.asset)))
 }
 
 pub fn configured(s: &Settings, asset: &Asset) -> bool {
@@ -286,7 +289,15 @@ pub async fn validate(state: &AppState, s: &Settings) -> Result<()> {
             budget.record(item)?;
         }
     }
-    for slot in [&s.sprites.walk, &s.sprites.sit, &s.sprites.sleep] {
+    let custom = &s.sprites.custom_actions;
+    if custom.len() > 12
+        || custom
+            .iter()
+            .any(|a| a.name.trim().is_empty() || a.name.chars().count() > 40 || a.weight > 100 || !(500..=60000).contains(&a.duration_ms))
+    {
+        return Err(fail(INVALID));
+    }
+    for slot in slots(s) {
         if slot.frames.len() > 120 || !(1..=24).contains(&slot.fps) || ![slot.foot_anchor_x, slot.foot_anchor_y].iter().all(|x| (0.0..=1.0).contains(x)) {
             return Err(fail(INVALID));
         }

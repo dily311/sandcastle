@@ -199,6 +199,8 @@ pub enum BlobScopeInputV1 {
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BlobRecordV1 {
+    #[serde(default)]
+    pub in_trash: bool,
     pub sha256: String,
     pub mime_type: String,
     pub byte_len: u32,

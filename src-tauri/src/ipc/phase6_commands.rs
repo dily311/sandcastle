@@ -191,6 +191,7 @@ pub async fn blob_put_v1(state: State<'_, AppState>, input: BlobPutInputV1) -> R
 
 fn blob_record(blob: blobs::Blob) -> BlobRecordV1 {
     BlobRecordV1 {
+        in_trash: blob.in_trash,
         sha256: blob.sha256,
         mime_type: blob.mime_type,
         byte_len: blob.byte_len as u32,
@@ -342,11 +343,20 @@ pub(crate) async fn read_blob(store: &StoryStore, input: BlobGetInputV1, thumbna
 #[specta::specta]
 pub async fn blob_list_images_v1(state: State<'_, AppState>) -> Result<Vec<BlobRecordV1>, IpcErrorV1> {
     let store = ready(&state)?.operation().await;
+    let protected = state.music.get().map(|music| music.protected_blobs()).unwrap_or_default();
     store
         .db
         .execute_read(blobs::list_global_images)
         .await
-        .map(|images| images.into_iter().map(blob_record).collect())
+        .map(|images| {
+            images
+                .into_iter()
+                .map(|mut image| {
+                    image.in_trash &= !protected.contains(&image.sha256);
+                    blob_record(image)
+                })
+                .collect()
+        })
         .map_err(|e| track(&state, e))
 }
 

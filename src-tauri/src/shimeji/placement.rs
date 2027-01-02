@@ -32,8 +32,8 @@ impl Area {
             return result;
         }
         let gap = (4.0 * self.dpi).round().max(1.) as u32;
-        let wanted_w = (176.0 * self.dpi).round().max(1.) as u32;
-        let wanted_h = (184.0 * self.dpi).round().max(1.) as u32;
+        let wanted_w = (212.0 * self.dpi).round().max(1.) as u32;
+        let wanted_h = (252.0 * self.dpi).round().max(1.) as u32;
         let minimum = (110.0 * self.dpi).round().max(1.) as u32;
         let left = sprite.left;
         let right = self.width.saturating_sub(sprite.left + size);
