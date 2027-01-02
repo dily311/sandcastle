@@ -1,0 +1,225 @@
+/* Sandcastle v3 design tokens.
+   Usage: import once (e.g. in app.css). On <html>, or on any part that previews a theme, set both:
+     data-theme = "sketchbook" (default) | "blush"   -> which palette
+     data-mode  = "light" (default) | "dark"          -> light or dark version of it
+   Every theme defines the same color variables below, so components never change: grounds and text,
+   the accent, and eight hues, each strong (--red) and soft (--red-soft).
+   To add a theme: copy one theme's two blocks, rename the data-theme value, change the colors. */
+
+:root {
+  /* Typography */
+  --font-ui: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-heading: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-story: 'Plus Jakarta Sans Variable', 'Pretendard Variable', system-ui, sans-serif;
+  --font-mono: Consolas, ui-monospace, monospace;
+  --font-serif: 'Noto Serif KR', 'Nanum Myeongjo', Batang, 'Noto Serif CJK KR', Georgia, serif; /* offered per story */
+  --fs-display: 2.5rem;
+  --fs-page-heading: 2.25rem;
+  --fs-section-heading: 1.5rem;
+  --fs-subsection-heading: 1.125rem;
+  --fs-body: 1rem;
+  --fs-story: 1.03rem;
+  --fs-secondary: 0.875rem;
+  --fs-caption: 0.75rem;
+  --fw-regular: 400;
+  --fw-medium: 600;
+  --fw-bold: 700;
+  --fw-heavy: 800;
+  --lh-ui: 1.5;
+  --lh-story: 1.8;
+
+  /* Spacing */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --space-10: 2.75rem;
+
+  /* Radii */
+  --radius-sm: 0.5rem;
+  --radius-md: 0.875rem;
+  --radius-round: 50%; /* avatars and choice numbers only, never buttons */
+
+  /* Icons */
+  --icon-size: 1.125rem;
+  --icon-size-sm: 0.9375rem;
+  --icon-stroke: 1.75;
+  --sticker-size: 1.625rem;
+
+  /* Component dimensions */
+  --control-height: 2rem;
+  --touch-target: 2.75rem;
+  --topbar-height: 3.5rem;
+  --sidebar-left-width: 17rem;
+  --sidebar-right-width: 21.25rem;
+  --narrative-max-width: 41.25rem;
+  --choice-min-height: 6rem;
+  --mobile-breakpoint: 900px; /* reference only: media queries can't read variables */
+
+  /* Shadows (use sparingly) */
+  --shadow-popover: 0 2px 6px rgba(60, 30, 20, 0.12);
+}
+
+/* Theme: Sketchbook (default) */
+:root,
+[data-theme="sketchbook"][data-mode="light"] {
+  --bg-app: #E9E9E6;
+  --bg-sidebar: #F6F6F3;
+  --bg-main: #FCFCFA;
+  --bg-sunken: #F0F0EC;
+  --bg-hover: #E6E6E1;
+  --bg-active: #E8E8E2;
+  --text-primary: #141414;
+  --text-secondary: #575753;
+  --accent: var(--yellow);
+  --accent-contrast: #141414;
+  --accent-soft: var(--yellow-soft);
+  --mood-ink: #141414;
+  --focus-ring: #141414;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(20, 20, 20, 0.35);
+  --red: #A3372A;
+  --red-soft: #F4DAD6;
+  --pink: #D9678F;
+  --pink-soft: #FAD9E4;
+  --orange: #E08A4F;
+  --orange-soft: #F9D0BC;
+  --yellow: #F3CF6B;
+  --yellow-soft: #FCEDC2;
+  --green: #2F9468;
+  --green-soft: #C5ECDB;
+  --sky: #3E9CC4;
+  --sky-soft: #CDE8F5;
+  --blue: #5B6BD6;
+  --blue-soft: #D9DEFB;
+  --purple: #8B5FC7;
+  --purple-soft: #E6DAF8;
+}
+
+[data-theme="sketchbook"][data-mode="dark"] {
+  --bg-app: #101010;
+  --bg-sidebar: #171717;
+  --bg-main: #1C1C1C;
+  --bg-sunken: #262626;
+  --bg-hover: #2F2F2F;
+  --bg-active: #333333;
+  --text-primary: #F2F2EE;
+  --text-secondary: #A9A9A3;
+  --accent: var(--yellow);
+  --accent-contrast: #141414;
+  --accent-soft: var(--yellow-soft);
+  --mood-ink: #141414;
+  --focus-ring: #E9C764;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(0, 0, 0, 0.5);
+  --red: #F09A86;
+  --red-soft: #4A2A24;
+  --pink: #F0A3BE;
+  --pink-soft: #4A2A37;
+  --orange: #EDA88A;
+  --orange-soft: #4A3022;
+  --yellow: #E9C764;
+  --yellow-soft: #3E3520;
+  --green: #8ED3B4;
+  --green-soft: #1F3D31;
+  --sky: #8CC9E6;
+  --sky-soft: #1F3843;
+  --blue: #9AA6EE;
+  --blue-soft: #2A3054;
+  --purple: #C0A3EC;
+  --purple-soft: #382B4E;
+}
+
+/* Theme: Blush */
+[data-theme="blush"][data-mode="light"] {
+  --bg-app: #F2E3DB;
+  --bg-sidebar: #F7ECE6;
+  --bg-main: #FCF6F2;
+  --bg-sunken: #F4E6DF;
+  --bg-hover: #EBD6CB;
+  --bg-active: #E9D3C7;
+  --text-primary: #3B2A24;
+  --text-secondary: #6E5348;
+  --accent: #7E5235;
+  --accent-contrast: #FFF8F3;
+  --accent-soft: var(--pink-soft);
+  --mood-ink: #3B2A24;
+  --focus-ring: #7E5235;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(30, 15, 10, 0.35);
+  --red: #9B3C2B;
+  --red-soft: #F1D5CE;
+  --pink: #C4697A;
+  --pink-soft: #F4D6D0;
+  --orange: #C4703F;
+  --orange-soft: #F6CDBE;
+  --yellow: #D9A441;
+  --yellow-soft: #F6E3B8;
+  --green: #4E8A68;
+  --green-soft: #CFE6D6;
+  --sky: #4F8FA8;
+  --sky-soft: #D0E5EC;
+  --blue: #6470B0;
+  --blue-soft: #DADDF0;
+  --purple: #8A63A6;
+  --purple-soft: #E6D8EE;
+}
+
+[data-theme="blush"][data-mode="dark"] {
+  --bg-app: #211816;
+  --bg-sidebar: #291E1B;
+  --bg-main: #1B1412;
+  --bg-sunken: #2E221E;
+  --bg-hover: #382A25;
+  --bg-active: #45332B;
+  --text-primary: #F2E5DD;
+  --text-secondary: #C7AC9F;
+  --accent: #E6B48C;
+  --accent-contrast: #2A1A10;
+  --accent-soft: var(--pink-soft);
+  --mood-ink: #241713;
+  --focus-ring: #E6B48C;
+  --disabled-opacity: 0.5;
+  --overlay: rgba(0, 0, 0, 0.5);
+  --red: #EE9C86;
+  --red-soft: #4A2720;
+  --pink: #EDAFB4;
+  --pink-soft: #4A302B;
+  --orange: #E3A892;
+  --orange-soft: #4A3226;
+  --yellow: #E6C98C;
+  --yellow-soft: #453722;
+  --green: #9CC7AC;
+  --green-soft: #26392E;
+  --sky: #9CC5D4;
+  --sky-soft: #24363D;
+  --blue: #A9AED6;
+  --blue-soft: #2F3250;
+  --purple: #C7AEDC;
+  --purple-soft: #3C2F48;
+}
+
+/* What the colors mean. A theme only names its hues above; everything else takes them from here.
+   On every themed part, not just :root, so that a preview shows its own theme. */
+:root,
+[data-theme] {
+  --danger: var(--red);
+  --danger-soft: var(--red-soft);
+  --good: var(--green);
+  /* A decorative icon beside the label of an accent button. */
+  --accent-icon: #FFFFFF;
+}
+:root,
+[data-mode="light"] {
+  --mood-calm: var(--blue-soft);
+  --mood-happy: var(--green-soft);
+  --mood-tense: var(--orange-soft);
+}
+[data-mode="dark"] {
+  --mood-calm: var(--blue);
+  --mood-happy: var(--green);
+  --mood-tense: var(--orange);
+}

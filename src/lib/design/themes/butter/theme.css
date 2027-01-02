@@ -1,0 +1,131 @@
+/* 버터 — 전에 만든 홈, 캐릭터, 폰, 게임, 설정, 라이브러리 화면의 모습. 따뜻한 회색 면과 노란 강조색 */
+[data-theme^='butter'] {
+  --color-canvas: #f6f6f3;
+  --color-main: #fcfcfa;
+  --color-nav: #f6f6f3;
+  --color-panel: #f6f6f3;
+  --color-composer: #f6f6f3;
+  --color-popover: #fcfcfa;
+  --color-quote: #f0f0ec;
+
+  --color-card: #ffffff;
+  --color-field: #ffffff;
+  --color-sunken: #f0f0ec;
+  --color-selected: #deded8;
+
+  --color-text: #141414;
+  --color-text-soft: #575753;
+  --color-text-faint: #65655f;
+  --color-label: #65655f;
+  --color-on-selected: #141414;
+
+  --color-line: #e6e6e1;
+  --color-line-strong: #deded8;
+  --color-focus: #575753;
+  --color-control-line: #ffffff00;
+  --color-button: #e6e6e1;
+
+  --color-accent: #f3cf6b;
+  --color-on-accent: #141414;
+  --color-accent-text: #141414;
+  --color-accent-soft: #fbe59b;
+  --color-tone-shift: #141414;
+  --color-badge: var(--color-accent);
+  --color-on-badge: var(--color-on-accent);
+  --color-switch-on: #575753;
+  --color-switch-off: #deded8;
+  --color-check: #141414;
+  --color-on-check: #fcfcfa;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #a3372a;
+  --color-red-fill: #be3f49;
+  --color-on-red: #ffffff;
+  --color-red-soft: #f4dad6;
+  --color-red-mark: #fedbda;
+  --color-orange-text: #b0440b;
+  --color-orange-fill: #e87748;
+  --color-on-orange: #141414;
+  --color-orange-soft: #fce2d7;
+  --color-orange-mark: #fedccf;
+  --color-yellow-text: #846101;
+  --color-yellow-fill: #f3cf6b;
+  --color-on-yellow: #141414;
+  --color-yellow-soft: #f2e7d0;
+  --color-yellow-mark: #fbe59b;
+  --color-green-text: #337625;
+  --color-green-fill: #589b4b;
+  --color-on-green: #141414;
+  --color-green-soft: #ddeeda;
+  --color-green-mark: #c5ecdb;
+  --color-teal-text: #257277;
+  --color-teal-fill: #448e93;
+  --color-on-teal: #141414;
+  --color-teal-soft: #d0eff1;
+  --color-teal-mark: #b6f1f5;
+  --color-sky-text: #006e9a;
+  --color-sky-fill: #4ca3d2;
+  --color-on-sky: #141414;
+  --color-sky-soft: #d4ecfb;
+  --color-sky-mark: #cde8f5;
+  --color-blue-text: #2b5fc5;
+  --color-blue-fill: #396ed6;
+  --color-on-blue: #ffffff;
+  --color-blue-soft: #dce9fe;
+  --color-blue-mark: #d7e5ff;
+  --color-purple-text: #7342c0;
+  --color-purple-fill: #8152d1;
+  --color-on-purple: #ffffff;
+  --color-purple-soft: #eae4fb;
+  --color-purple-mark: #e6daf8;
+  --color-pink-text: #944c64;
+  --color-pink-fill: #db85c2;
+  --color-on-pink: #141414;
+  --color-pink-soft: #f7e0ef;
+  --color-pink-mark: #fad9e4;
+  /* 무지개 색 끝 */
+
+  --color-scope-global: #e6e6e1;
+  --color-on-scope-global: #141414;
+  --color-scope-character: #e6e6e1;
+  --color-on-scope-character: #141414;
+  --color-scope-story: #e6e6e1;
+  --color-on-scope-story: #141414;
+
+  --color-inverse: #141414;
+  --color-on-inverse: #fcfcfa;
+  --color-scrim: #14141452;
+  --color-on-avatar: #ffffff;
+  --shadow-composer: 0 0 #00000000;
+  --shadow-popover: 0 10px 34px #14141429, 0 1px 4px #14141414;
+  /* 색 끝 */
+
+  /* 글꼴 */
+  --font-ui: 'IBM Plex Sans KR', sans-serif;
+  --font-story: 'Gowun Batang', serif;
+  --font-title: 'Gowun Batang', serif;
+
+  --radius-small: 6px;
+  --radius-control: 10px;
+  --radius-card: 14px;
+  --radius-badge: 999px;
+  --height-badge: 20px;
+  --art-margin: none;
+  --text-chapter: 400 14px / 22px var(--font-title);
+}
+/* 흰 본문 위에서는 카드가 옅은 면, 입력칸은 한 단계 더 진한 면이에요 */
+[data-theme^='butter'] [data-region='main'] {
+  --color-card: #f3f3ef;
+  --color-field: #f0f0ec;
+}
+[data-theme^='butter'] [data-region='popover'] {
+  --color-field: #f0f0ec;
+}
+/* 본문 안에 다시 놓인 옅은 면(라이브러리 내용) */
+[data-theme='butter'] [data-region='main'] [data-region='panel'] {
+  --color-card: #ffffff;
+}
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='butter'] [data-region='main'] {
+  --color-input-card: #e6e6e0;
+}

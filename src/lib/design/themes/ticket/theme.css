@@ -1,0 +1,590 @@
+/* 기차표 — 얼룩진 회색 바탕 위에 놓인 종이 한 장. 점선, 타자기 글자, 닳은 큰 제목, 물결로 잘린 끝 */
+[data-theme^='ticket'] {
+  --color-canvas: #cdcdcb;
+  --color-main: #e9e5e1;
+  --color-nav: #161616;
+  --color-panel: #dcdad7;
+  --color-composer: #0e0e0e;
+  --color-popover: #f0edea;
+  --color-quote: #dcdad7;
+
+  --color-field: #f0edea;
+  --color-sunken: #d3cfcb;
+  --color-selected: #141414;
+
+  --color-text: #141414;
+  --color-text-soft: #47433f;
+  --color-text-faint: #56524f;
+  --color-label: #141414;
+  --color-on-selected: #f0edea;
+  --color-selected-edge: var(--color-on-selected);
+
+  --color-line: #a9a5a1;
+  --color-line-strong: #56524f;
+  --color-control-line: #56524f;
+
+  --color-accent: #141414;
+  --color-on-accent: #f0edea;
+  --color-accent-text: #141414;
+  --color-accent-soft: #d3cfcb;
+  --color-tone-shift: #56524f;
+  --color-badge: #141414;
+  --color-on-badge: #f0edea;
+  --color-switch-off: #6f6b67;
+  --color-knob: #f0edea;
+  --color-knob-on: #f0edea;
+  --color-edge: #3a3836;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #864445;
+  --color-red-fill: #9c5858;
+  --color-on-red: #f0edea;
+  --color-red-soft: #e1cbca;
+  --color-red-mark: #d7b8b8;
+  --color-orange-text: #814831;
+  --color-orange-fill: #ca8a71;
+  --color-on-orange: #141414;
+  --color-orange-soft: #e0ccc4;
+  --color-orange-mark: #d6baaf;
+  --color-yellow-text: #69552b;
+  --color-yellow-fill: #ccb589;
+  --color-on-yellow: #141414;
+  --color-yellow-soft: #d9d0bf;
+  --color-yellow-mark: #ccc0a8;
+  --color-green-text: #3e6038;
+  --color-green-fill: #6f9368;
+  --color-on-green: #141414;
+  --color-green-soft: #c9d5c6;
+  --color-green-mark: #b5c7b2;
+  --color-teal-text: #365e60;
+  --color-teal-fill: #64898b;
+  --color-on-teal: #141414;
+  --color-teal-soft: #bfd6d8;
+  --color-teal-mark: #a8c8ca;
+  --color-sky-text: #335c74;
+  --color-sky-fill: #749fba;
+  --color-on-sky: #141414;
+  --color-sky-soft: #c2d4df;
+  --color-sky-mark: #acc5d5;
+  --color-blue-text: #3a578d;
+  --color-blue-fill: #4d6ba3;
+  --color-on-blue: #f0edea;
+  --color-blue-soft: #c8d1e2;
+  --color-blue-mark: #b5c2d8;
+  --color-purple-text: #614c8e;
+  --color-purple-fill: #745fa2;
+  --color-on-purple: #f0edea;
+  --color-purple-soft: #d2cee0;
+  --color-purple-mark: #c3bdd5;
+  --color-pink-text: #754a68;
+  --color-pink-fill: #c595b6;
+  --color-on-pink: #141414;
+  --color-pink-soft: #ddcbd7;
+  --color-pink-mark: #d1b9c9;
+  /* 무지개 색 끝 */
+
+  --color-scope-global: #d3cfcb;
+  --color-on-scope-global: #141414;
+  --color-scope-character: #d3cfcb;
+  --color-on-scope-character: #141414;
+  --color-scope-story: #d3cfcb;
+  --color-on-scope-story: #141414;
+
+  --color-inverse: #0e0e0e;
+  --color-on-inverse: #f0edea;
+  --color-scrim: #14141466;
+  --color-on-avatar: #f0edea;
+  --shadow-popover: 0 0 0 1px #3a3836;
+  --grain: url('./grain.webp');
+  --paper: url('./paper.webp');
+  --watermark: 0.09;
+  /* 색 끝 */
+
+  /* 글꼴 */
+  --font-ui: 'Noto Serif KR', serif;
+  --font-story: 'Noto Serif KR', serif;
+  --font-title: 'Hahmlet', 'Noto Serif KR', serif;
+  --font-type: 'Special Elite', 'Noto Serif KR', serif;
+  --font-small: var(--font-type);
+  --weight-body: var(--weight-medium);
+  --text-story: var(--weight-medium) var(--font-16) / var(--line-30) var(--font-story);
+  --text-dialogue: 700 16px / 28px var(--font-story);
+  --text-title: 900 var(--headline) / 1.25 var(--font-title);
+  --text-page: 900 var(--font-28) / var(--line-38) var(--font-title);
+  --weight-section: 900;
+  --font-section: var(--font-title);
+  --mix-character: 0%;
+
+  --stroke-rule: 1.5px;
+  --style-rule: dashed;
+  --size-avatar-dialogue: 42px;
+  --art-image-filter: grayscale(1) brightness(0.72) contrast(1.75);
+  --art-avatar-filter: grayscale(1) brightness(0.72) contrast(1.75);
+  --dash: 1.5px dashed var(--color-text);
+  --photo: 246px;
+  --headline: 60px;
+  --side: 46px;
+  /* 닳은 활자: 글자에 작은 구멍을 내는 얼룩 */
+  --worn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='200'%3E%3Cfilter id='w' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.34' numOctaves='2' seed='9' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9 6.4'/%3E%3C/filter%3E%3Crect width='300' height='200' filter='url(%23w)'/%3E%3C/svg%3E");
+  --stamp: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 86 86' fill='none' stroke='%23000'%3E%3Ccircle cx='43' cy='43' r='40' stroke-width='3'/%3E%3Ccircle cx='43' cy='43' r='33' stroke-width='1.5'/%3E%3Cpath d='M36 66l3-31h8l3 31zM37 35h12M39 35v-7h8v7M37 28l6-6 6 6zM37.5 48h11M36.5 57h13' stroke-width='2.4'/%3E%3Cpath d='M34 31 17 27M34 32l-16 3M52 31l17-4M52 32l16 3' stroke-width='2'/%3E%3C/svg%3E");
+}
+:is([data-size='small'], [data-size='medium']) [data-theme^='ticket'],
+[data-theme^='ticket']:is([data-size='small'], [data-size='medium']) {
+  --photo: 150px;
+  --headline: 40px;
+  --side: 20px;
+}
+/* 왼쪽 사이드바와 입력창은 검은 면이라 밝은 글자를 써요 */
+[data-theme='ticket'] :is([data-region='nav'], [data-region='composer']) {
+  --color-accent-soft: #333130;
+  --color-field: #262524;
+  --color-sunken: #262524;
+  --color-selected: #e9e5e1;
+  --color-text: #ece8e4;
+  --color-text-soft: #aba7a3;
+  --color-text-faint: #aba7a3;
+  --color-label: #aba7a3;
+  --color-on-selected: #141414;
+  --color-line: #4a4745;
+  --color-line-strong: #6a6663;
+  --color-control-line: #6a6663;
+  --color-focus: #ece8e4;
+  --color-accent: #f0edea;
+  --color-on-accent: #0e0e0e;
+  --color-accent-text: #ece8e4;
+  --color-badge: #ece8e4;
+  --color-on-badge: #161616;
+  --color-on-avatar: #161616;
+}
+
+[data-theme^='ticket'] {
+  & main[data-region='main'].story,
+  & main[data-region='main'] {
+    box-shadow: none;
+  }
+  & main:has(div[data-part='sheet']) {
+    background: var(--grain) 0 0 / 700px var(--color-canvas);
+  }
+  & aside[data-region='panel'] {
+    box-shadow: inset 1px 0 0 var(--color-edge);
+  }
+  /* 까만 줄 위에서는 숫자 배지가 뒤집혀요 */
+  & [aria-current='page'] {
+    --color-badge: var(--color-on-selected);
+    --color-on-badge: var(--color-selected);
+  }
+  /* 고른 줄은 양옆이 파인 표 모양 */
+  & aside[data-region='nav'] [aria-current='page'] {
+    -webkit-mask:
+      radial-gradient(circle at 0 50%, #ffffff00 6px, #000000 6.5px) 0 0 / 51% 100% no-repeat,
+      radial-gradient(circle at 100% 50%, #ffffff00 6px, #000000 6.5px) 100% 0 / 51% 100% no-repeat;
+    mask:
+      radial-gradient(circle at 0 50%, #ffffff00 6px, #000000 6.5px) 0 0 / 51% 100% no-repeat,
+      radial-gradient(circle at 100% 50%, #ffffff00 6px, #000000 6.5px) 100% 0 / 51% 100% no-repeat;
+  }
+  & [data-region='composer'] {
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  /* 종이: 양옆 선, 아래는 물결로 잘려요 */
+  & div[data-part='sheet'] {
+    margin-bottom: 32px;
+    border: 1px solid var(--color-edge);
+    border-bottom: 0;
+    background: var(--paper) 0 0 / 860px var(--color-main);
+  }
+  & div[data-part='sheet']::after {
+    content: '';
+    position: absolute;
+    inset: 100% -1px auto;
+    height: 31px;
+    background: radial-gradient(
+        circle at 50% 31px,
+        #ffffff00 20px,
+        var(--color-edge) 20.5px 21.5px,
+        var(--color-main) 22px
+      )
+      0 0 / calc(100% / 11) 31px;
+  }
+  /* 표지: 판화, 큰 제목, 점선 사이의 회차와 장소, 도장 */
+  & header > [data-part='chapter'] {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: 'photo photo' 'title title' 'number stamp' 'place stamp';
+    padding: 0 var(--side);
+  }
+  & header > [data-part='chapter']::before {
+    content: '';
+    grid-area: photo;
+    height: var(--photo);
+    margin: 0 calc(var(--side) * -1) 32px;
+    border-bottom: 1px solid var(--color-edge);
+    background: url('./header.webp') 72% 50% / cover no-repeat;
+  }
+  & [data-part='chapter'] > [data-part='chapter-title'] {
+    grid-area: title;
+    padding: 0 0 20px;
+    text-align: center;
+    letter-spacing: -0.045em;
+    -webkit-mask: var(--worn) 0 0 / 300px 200px;
+    mask: var(--worn) 0 0 / 300px 200px;
+  }
+  & [data-part='chapter'] > :is([data-part='chapter-number'], [data-part='chapter-place']) {
+    font: 400 18px / 34px var(--font-type);
+  }
+  & [data-part='chapter'] > [data-part='chapter-number'] {
+    grid-area: number;
+    padding-top: 20px;
+    border-top: var(--dash);
+    &::before {
+      content: 'No. ';
+    }
+  }
+  & [data-part='chapter'] > [data-part='chapter-place'] {
+    grid-area: place;
+    padding-bottom: 20px;
+    border-bottom: var(--dash);
+  }
+  & [data-part='chapter'] > [data-part='chapter-stamp'] {
+    grid-area: stamp;
+    display: grid;
+    align-items: center;
+    padding-left: 12px;
+    border-block: var(--dash);
+    &::before {
+      content: '';
+      width: calc(var(--headline) * 0.6 + 50px);
+      aspect-ratio: 1;
+      background-color: var(--color-text);
+      -webkit-mask: var(--stamp) center / contain no-repeat;
+      mask: var(--stamp) center / contain no-repeat;
+    }
+  }
+
+  /* 메시지: 번호는 작은 타자기 글자, 이름 옆으로 점선 */
+  & div[data-part='sheet'] > [data-part='messages'] {
+    gap: 28px;
+    padding: 22px var(--side) 0;
+    overflow-x: clip;
+  }
+  & div[data-part='sheet'] > [data-part='messages']::after {
+    content: '다음 역에서 계속';
+    display: grid;
+    place-items: center;
+    height: 88px;
+    margin: 0 calc(var(--side) * -1);
+    border-top: var(--dash);
+    font: 400 calc(var(--headline) * 0.3 + 6px) / 1 var(--font-type);
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] {
+    position: relative;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > * {
+    position: relative;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message']:nth-of-type(odd)::before {
+    content: '';
+    position: absolute;
+    right: -74px;
+    top: 120px;
+    width: min(430px, 90%);
+    aspect-ratio: 1;
+    opacity: var(--watermark);
+    background: url('./train.webp') center / contain no-repeat;
+    filter: var(--watermark-filter, none);
+    pointer-events: none;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-head'] {
+    display: grid;
+    grid-template-columns: auto auto minmax(14px, 1fr) auto;
+    gap: 0 10px;
+    &::after {
+      content: '';
+      grid-area: 2 / 3;
+      border-top: var(--dash);
+    }
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-name'] {
+    grid-area: 2 / 1;
+    font: 900 22px / 30px var(--font-title);
+    letter-spacing: -0.02em;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-id'] {
+    grid-area: 1 / 1;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-marks'] {
+    grid-area: 2 / 2;
+    display: flex;
+    gap: 4px;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-actions'] {
+    grid-area: 2 / 4;
+  }
+  & div[data-part='dialogue'] {
+    align-items: center;
+    gap: 14px;
+  }
+  /* 시간이 지난 자리: 표를 뜯는 곳처럼 양옆이 파여요 */
+  & div[data-part='moment'] {
+    height: 46px;
+    margin: 0 calc(var(--side) * -1 - 1px);
+    padding: 0 var(--side);
+    font: 400 15px / 1 var(--font-type);
+    color: var(--color-text);
+    background:
+      radial-gradient(circle at 0 50%, var(--color-canvas) 21.5px, var(--color-edge) 22px 23px, #ffffff00 23.5px),
+      radial-gradient(circle at 100% 50%, var(--color-canvas) 21.5px, var(--color-edge) 22px 23px, #ffffff00 23.5px);
+    &::before,
+    &::after {
+      height: 0;
+      border-top: var(--dash);
+      background: none;
+    }
+  }
+  & table[data-part='table'] {
+    padding: 8px 0;
+    border-block: 3px double var(--color-text);
+    & tr {
+      border-top: 1.5px dashed var(--color-line);
+      font-family: var(--font-type);
+    }
+  }
+  & div[data-part='choices'] > button,
+  & div[data-part='choices'] > button:last-child {
+    gap: 12px;
+    padding: 0;
+    box-shadow: none;
+    font: 700 15px / 24px var(--font-ui);
+    & > * {
+      order: 1;
+    }
+    & > :first-child {
+      width: auto;
+      font: 400 14px / 1 var(--font-type);
+    }
+    &::before {
+      content: '';
+      order: 2;
+      flex: 1;
+      min-width: 14px;
+      border-top: var(--dash);
+    }
+    &::after {
+      content: '';
+      order: 3;
+      flex: none;
+      width: 17px;
+      height: 17px;
+      border: 1.5px solid var(--color-text);
+    }
+    &:hover::after {
+      background-color: var(--color-text);
+    }
+  }
+}
+
+/* 무지개 색, 검은 면 */
+[data-theme='ticket'] :is([data-region='nav'], [data-region='composer']) {
+  --color-red-text: #d99998;
+  --color-red-fill: #e5a4a3;
+  --color-on-red: #141414;
+  --color-red-soft: #4a3838;
+  --color-red-mark: #654b4b;
+  --color-orange-text: #d39c86;
+  --color-orange-fill: #e1a992;
+  --color-on-orange: #141414;
+  --color-orange-soft: #493933;
+  --color-orange-mark: #644c43;
+  --color-yellow-text: #baa782;
+  --color-yellow-fill: #c8b58f;
+  --color-on-yellow: #141414;
+  --color-yellow-soft: #433c2e;
+  --color-yellow-mark: #5c513c;
+  --color-green-text: #93b38d;
+  --color-green-fill: #a2c29c;
+  --color-on-green: #141414;
+  --color-green-soft: #364134;
+  --color-green-mark: #485845;
+  --color-teal-text: #87b1b4;
+  --color-teal-fill: #9ebfc1;
+  --color-on-teal: #141414;
+  --color-teal-soft: #2e4142;
+  --color-teal-mark: #3b595a;
+  --color-sky-text: #89aec5;
+  --color-sky-fill: #98bdd5;
+  --color-on-sky: #141414;
+  --color-sky-soft: #313f49;
+  --color-sky-mark: #405663;
+  --color-blue-text: #8eaadd;
+  --color-blue-fill: #9bb8ec;
+  --color-on-blue: #141414;
+  --color-blue-soft: #363d4b;
+  --color-blue-mark: #485366;
+  --color-purple-text: #b2a0df;
+  --color-purple-fill: #bdaceb;
+  --color-on-purple: #141414;
+  --color-purple-soft: #3e3b49;
+  --color-purple-mark: #544f64;
+  --color-pink-text: #c69cb8;
+  --color-pink-fill: #d3a8c5;
+  --color-on-pink: #141414;
+  --color-pink-soft: #463842;
+  --color-pink-mark: #604b59;
+}
+/* 끝 */
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme^='ticket'] [data-region='panel'] {
+  --mix-over: 16%;
+  --color-input-card: var(--color-field);
+}
+
+/* 이야기 카드: 기차표 조각, 점선 절취선, 타자기 라벨, 네모 체크 선택지 */
+[data-theme^='ticket'][data-theme] [data-part='card'] {
+  position: relative;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  background: var(--paper) 0 0 / 480px var(--color-main);
+  box-shadow: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-16) var(--space-20);
+  border: var(--dash);
+  border-radius: 0px;
+  background: var(--paper) 0 0 / 480px var(--color-quote);
+  box-shadow:
+    inset 0 0 0 3px var(--color-quote),
+    inset 0 0 0 4px var(--color-line);
+  -webkit-mask:
+    radial-gradient(circle at 0 50%, #ffffff00 7px, #000000 7.5px) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, #ffffff00 7px, #000000 7.5px) 100% 0 / 51% 100% no-repeat;
+  mask:
+    radial-gradient(circle at 0 50%, #ffffff00 7px, #000000 7.5px) 0 0 / 51% 100% no-repeat,
+    radial-gradient(circle at 100% 50%, #ffffff00 7px, #000000 7.5px) 100% 0 / 51% 100% no-repeat;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'] [data-part='card'] {
+  padding: var(--space-10) var(--space-12);
+  border-style: dashed;
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-10) var(--space-12);
+  border: 1px dashed var(--color-edge);
+  box-shadow: none;
+  -webkit-mask: none;
+  mask: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  background: var(--tone-ground);
+  color: var(--tone-ink);
+  font-family: var(--font-type);
+  letter-spacing: 0.02em;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='ticket'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: var(--dash);
+  background: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--color-edge);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice']::after {
+  content: '';
+  flex: none;
+  margin-left: auto;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--color-text);
+}
+@media (hover: hover) {
+  [data-theme^='ticket'][data-theme] [data-part='card-choice']:hover:not(:disabled)::after {
+    background-color: var(--color-text);
+  }
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-sunken);
+  border-style: dashed;
+  opacity: 1;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
+  background-color: var(--color-text);
+}
+[data-theme^='ticket'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  padding-bottom: var(--space-8);
+  border-bottom: var(--dash);
+  font-family: var(--font-type);
+  text-align: center;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-progress'] {
+  height: 14px;
+  border: 0;
+  -webkit-mask: radial-gradient(circle at 7px 50%, #000000 5px, #ffffff00 5.5px) 0 0 / 16px 100% repeat-x;
+  mask: radial-gradient(circle at 7px 50%, #000000 5px, #ffffff00 5.5px) 0 0 / 16px 100% repeat-x;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat'] {
+  align-items: center;
+  border: 1px dashed var(--color-edge);
+  border-radius: 0px;
+  background: none;
+  font-family: var(--font-type);
+  text-align: center;
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat-label'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-stat-value'] {
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] table {
+  border-block: var(--dash);
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] th,
+[data-theme^='ticket'][data-theme] [data-part='card-table'] td {
+  border: 0;
+  padding-inline: 0 var(--space-8);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-table'] th {
+  border-bottom: var(--dash);
+  font-family: var(--font-type);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-fold'] {
+  padding: 0 var(--space-10);
+  border: var(--dash);
+}
+[data-theme^='ticket'][data-theme] [data-part='card-button'] {
+  border-radius: 0px;
+  font-family: var(--font-type);
+}

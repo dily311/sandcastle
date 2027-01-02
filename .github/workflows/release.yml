@@ -1,9 +1,10 @@
 name: Release
 
-# 태그 v<버전>을 달면 설치 파일을 만들어 GitHub 릴리스 "초안"에 올린다 (CLAUDE.md 1-E-4, ADR-010).
+# 태그 v<버전>을 달면 설치 파일을 만들어 GitHub 릴리스 "초안"에 올린다.
 # 초안은 사람이 확인하고 공개한다. 앱의 "새 버전 확인"은 공개된 릴리스만 본다.
-#   1) pnpm version:set 0.2.0 → CHANGELOG.md 적기 → 커밋
-#   2) git tag v0.2.0 && git push origin v0.2.0
+#   1) node scripts/version.mjs 3.0.0 → CHANGELOG.md 적기 → 커밋
+#   2) git tag v3.0.0 && git push origin v3.0.0
+# 버전에 -alpha 같은 꼬리가 있으면 시험판으로 올라간다.
 # 서명: Windows는 아직 코드 서명 없음(결정 2026-11-17). Android는 GitHub Secrets의 키로 서명
 #   ANDROID_KEYSTORE_BASE64  키 파일(.jks)을 base64로
 #   ANDROID_KEYSTORE_PASSWORD
@@ -30,7 +31,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           key: release
       - run: pnpm install --frozen-lockfile
       - name: 태그와 버전이 같은지
@@ -42,9 +42,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 구글 드라이브 동기화 (2-D). 없으면 드라이브 연결이 없는 빌드 (docs/배포.md)
-          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Sandcastle ${{ github.ref_name }}
@@ -52,7 +49,17 @@ jobs:
             변경 내역: CHANGELOG.md
             Windows 설치 파일은 아직 코드 서명이 없어 처음 실행할 때 SmartScreen 경고가 뜰 수 있음 ("추가 정보" → "실행").
           releaseDraft: true
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+      # 크래시 덤프 심볼화용 원본 PDB. 릴리스에는 올리지 않고 비공개 워크플로 아티팩트로만 보관한다.
+      - name: Windows 심볼 보관
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-native-symbols
+          path: |
+            target/release/*.pdb
+            src-tauri/target/release/*.pdb
+          retention-days: 90
+          if-no-files-found: error
 
   android:
     needs: windows
@@ -75,7 +82,6 @@ jobs:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
           key: release-android
       - run: pnpm install --frozen-lockfile
       - name: 서명 키 (GitHub Secrets → keystore.properties, 저장소에는 넣지 않음)
@@ -98,7 +104,62 @@ jobs:
           export NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
           test -d "$NDK_HOME" || { echo "::error::Android NDK를 찾을 수 없음"; exit 1; }
           echo "NDK: $NDK_HOME"
-          pnpm tauri android build --apk
+          echo "NDK_HOME=$NDK_HOME" >> "$GITHUB_ENV"
+          pnpm tauri android build --apk --split-per-abi
+      # APK 안의 .so는 Gradle이 strip한다. strip 전 원본과 Build ID를 비공개 아티팩트로 남긴다.
+      - name: Android 심볼 모으기
+        if: env.SKIP_APK != '1'
+        run: |
+          set -euo pipefail
+          READELF=$(ls "$NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-readelf | head -1)
+          mkdir -p android-symbols
+          for pair in aarch64-linux-android:arm64-v8a armv7-linux-androideabi:armeabi-v7a i686-linux-android:x86 x86_64-linux-android:x86_64; do
+            triple=${pair%%:*}; abi=${pair#*:}
+            so=""
+            for dir in target src-tauri/target; do
+              [ -f "$dir/$triple/release/libsandcastle_lib.so" ] && so="$dir/$triple/release/libsandcastle_lib.so" && break
+            done
+            [ -n "$so" ] || { echo "::error::$triple 원본 .so 없음"; exit 1; }
+            grep -q '\.debug_' <<<"$("$READELF" -S "$so")" || { echo "::error::$abi 원본 .so에 디버그 정보 없음"; exit 1; }
+            id=$("$READELF" -n "$so" | awk '/Build ID/ {print $3}')
+            [ -n "$id" ] || { echo "::error::$abi 원본 .so에 Build ID 없음"; exit 1; }
+            mkdir -p "android-symbols/$abi"
+            cp "$so" "android-symbols/$abi/"
+            echo "$abi $id" >> android-symbols/build-ids.txt
+          done
+          cat android-symbols/build-ids.txt
+      - name: ABI별 APK 확인 (개수·서명·ABI·strip·Build ID)
+        if: env.SKIP_APK != '1'
+        run: |
+          set -euo pipefail
+          READELF=$(ls "$NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-readelf | head -1)
+          APKSIGNER="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner"
+          out=src-tauri/gen/android/app/build/outputs/apk
+          ls -l $out/*/release/*.apk
+          [ "$(ls $out/*/release/*.apk | wc -l)" = 4 ] || { echo "::error::ABI별 APK가 4개가 아님"; exit 1; }
+          for pair in arm64:arm64-v8a arm:armeabi-v7a x86:x86 x86_64:x86_64; do
+            flavor=${pair%%:*}; abi=${pair#*:}
+            apk="$out/$flavor/release/app-$flavor-release.apk"
+            [ -f "$apk" ] || { echo "::error::$apk 없음"; exit 1; }
+            "$APKSIGNER" verify "$apk"
+            abis=$(unzip -Z1 "$apk" 'lib/*' | cut -d/ -f2 | sort -u)
+            [ "$abis" = "$abi" ] || { echo "::error::$apk 안의 ABI가 '$abis' (기대 $abi)"; exit 1; }
+            unzip -p "$apk" "lib/$abi/libsandcastle_lib.so" > "$RUNNER_TEMP/shipped.so"
+            if grep -q '\.debug_' <<<"$("$READELF" -S "$RUNNER_TEMP/shipped.so")"; then
+              echo "::error::$apk 의 .so가 strip되지 않음"; exit 1
+            fi
+            id=$("$READELF" -n "$RUNNER_TEMP/shipped.so" | awk '/Build ID/ {print $3}')
+            grep -qx "$abi $id" android-symbols/build-ids.txt || { echo "::error::$abi Build ID($id)가 보관한 원본과 다름"; exit 1; }
+          done
+          rm -f "$RUNNER_TEMP/shipped.so"
+      - name: Android 심볼 보관
+        if: env.SKIP_APK != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-symbols
+          path: android-symbols/
+          retention-days: 90
+          if-no-files-found: error
       - name: 릴리스 초안에 올리기
         if: env.SKIP_APK != '1'
         env:

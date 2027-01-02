@@ -1,0 +1,257 @@
+/* 스위스 타이포 — 모서리 없음, 굵은 가로줄, 큰 숫자 하나. 색은 기본 테마와 같아요. */
+[data-theme='swiss'] {
+  --color-text: #111111;
+  --color-label: #52525b;
+  --color-on-selected: #111111;
+  --color-card: #ffffff00;
+  --stroke-row: var(--stroke-thin);
+  --color-inverse: #111111;
+
+  --font-ui: 'IBM Plex Sans KR', sans-serif;
+  --font-small: 'Inter', 'IBM Plex Sans KR', sans-serif;
+  --font-story: 'IBM Plex Sans KR', sans-serif;
+  --font-title: 'IBM Plex Sans KR', sans-serif;
+
+  --radius-small: 0px;
+  --radius-badge: 0px;
+  --radius-control: 0px;
+  --radius-card: 0px;
+  --radius-dialog: 0px;
+  --radius-bubble: 0px;
+  --radius-app: 0px;
+  --radius-round: 0px;
+  --stroke-rule: 2px;
+  --inset-card: 0px;
+
+  --shadow-composer: 0 0 #00000000;
+  --shadow-popover: 0 0 0 2px #111111;
+
+  --art-margin: none;
+  --art-chapter-top: 12px;
+
+  --text-chapter: 900 calc(var(--poster) * 0.84) / var(--poster) 'Inter', sans-serif;
+  --text-title: 700 44px / 48px var(--font-title);
+}
+[data-theme='swiss'] [data-region='panel'] {
+  --color-sunken: #ececee;
+}
+/* 뜬 창 안 카드는 여백을 되살려요 */
+[data-theme='swiss'] [data-region='popover'] {
+  --inset-card: 12px;
+}
+
+/* 굵은 줄: 사이드바와 본문 사이, 검색칸 아래 */
+[data-theme='swiss'] aside[data-region='nav'] {
+  box-shadow: inset -1px 0 0 var(--color-text);
+}
+[data-theme='swiss'] aside[data-region='nav'] .sc-field:not(:focus-within) {
+  background-color: #ffffff00;
+  box-shadow: inset 0 -2px 0 var(--color-text);
+}
+
+/* 표지: 숫자는 이야기의 회차를 그대로 받아요 */
+[data-theme='swiss'] {
+  --poster: 236px;
+  --center: 72%;
+}
+[data-size='small'] [data-theme='swiss'],
+[data-size='medium'] [data-theme='swiss'],
+[data-theme='swiss']:is([data-size='small'], [data-size='medium']) {
+  --poster: 148px;
+  --center: 78%;
+}
+[data-theme='swiss'] [data-region='chapter'] h1 {
+  padding-top: 20px;
+  letter-spacing: -0.045em;
+}
+[data-theme='swiss'] [data-region='chapter'] [data-number] {
+  height: var(--poster);
+  padding-left: calc(var(--poster) * 0.12);
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 0;
+}
+[data-theme='swiss'] [data-region='chapter'] [data-number]::before {
+  content: attr(data-number);
+  font: var(--text-chapter);
+  letter-spacing: -0.06em;
+}
+[data-theme='swiss'] [data-region='chapter'] > [data-art='chapter'] {
+  --column: min(100%, calc(var(--width-story) + var(--space-page) * 2));
+  inset: calc(var(--height-bar) + var(--art-chapter-top)) calc((100% - var(--column)) / 2 + var(--space-page)) auto
+    calc((100% - var(--column)) / 2 + var(--space-page));
+  height: var(--poster);
+  background-color: var(--color-sunken);
+}
+/* 모눈, 동심원 둘, 빨간 원, 도는 불빛 */
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(1) {
+  --grid: calc(var(--poster) / 4);
+  inset: 0;
+  opacity: 0.6;
+  background-image:
+    linear-gradient(90deg, var(--color-line) 1px, #ffffff00 1px),
+    linear-gradient(var(--color-line) 1px, #ffffff00 1px);
+  background-size: var(--grid) var(--grid);
+  background-repeat: repeat;
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(n + 2) {
+  --ring: calc(var(--poster) * 0.88);
+  left: var(--center);
+  top: 50%;
+  width: var(--ring);
+  height: var(--ring);
+  translate: -50% -50%;
+  border: 2px solid var(--color-text);
+  border-radius: 50%;
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(3) {
+  --ring: calc(var(--poster) * 0.64);
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(4) {
+  --ring: calc(var(--poster) * 0.4);
+  border: 0;
+  background-color: var(--color-red-fill);
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(5) {
+  border: 0;
+  animation: swiss-turn 14s linear infinite;
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(5)::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 50%;
+  opacity: 0.18;
+  background-color: var(--color-red-fill);
+  clip-path: polygon(0 50%, 100% 28%, 100% 72%);
+}
+[data-theme='swiss'] [data-art='chapter'] > :nth-child(5)::after {
+  content: '';
+  position: absolute;
+  left: calc(100% - 8px);
+  top: calc(50% - 7px);
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--color-text);
+}
+@keyframes swiss-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='swiss'] [data-region='panel'] {
+  --color-input-card: var(--color-field);
+}
+
+/* 이야기 카드: 스위스 타이포 격자 — 굵은 윗줄과 날카로운 먹선 */
+[data-theme='swiss'][data-theme] [data-part='card'] {
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-text);
+  border-top: 4px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-main);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 1px solid var(--color-line-strong);
+  border-block: 2px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card'] [data-part='card'] {
+  border-top-width: 2px;
+}
+[data-theme='swiss'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 1px solid var(--tone-ink);
+  border-radius: 0px;
+  background: var(--color-main);
+  color: var(--tone-ink);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.02em;
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar'][data-tone='gray'] {
+  --tone: var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-text));
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-text));
+}
+[data-theme='swiss'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px solid var(--color-text);
+  background: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-choice'] {
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-text);
+  --press-ink: var(--color-main);
+  color: var(--color-main);
+  opacity: 1;
+}
+[data-theme='swiss'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  font: var(--text-section);
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar'] {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar-label'] {
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-bar-value'] {
+  font: var(--text-page);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme='swiss'][data-theme] [data-part='card-progress'] {
+  height: 4px;
+  border: 0;
+  background: var(--color-line);
+}
+[data-theme='swiss'][data-theme] [data-part='card-stat'] {
+  padding: var(--space-6) 0 0;
+  border-top: 2px solid var(--color-text);
+  border-radius: 0px;
+  background: none;
+}
+[data-theme='swiss'][data-theme] [data-part='card-stat-value'] {
+  font: var(--text-page);
+  font-variant-numeric: tabular-nums;
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] table {
+  border-top: 2px solid var(--color-text);
+  border-bottom: 1px solid var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] th,
+[data-theme='swiss'][data-theme] [data-part='card-table'] td {
+  padding-inline: 0 var(--space-12);
+}
+[data-theme='swiss'][data-theme] [data-part='card-table'] th {
+  color: var(--color-text);
+  font-weight: var(--weight-strong);
+}
+[data-theme='swiss'][data-theme] [data-part='card-fold'] {
+  border-block: 1px solid var(--color-text);
+}
+[data-theme='swiss'][data-theme] [data-part='card-button'] {
+  border-radius: 0px;
+}

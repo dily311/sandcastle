@@ -1,0 +1,159 @@
+/* 2층. 고정 토큰 — 테마를 바꿔도 그대로인 값: 넓이, 높이, 아이콘 크기, 레이어, 움직임 */
+:root {
+  /* 넓이 */
+  --width-wide: 1080px; /* 넓게 보는 창 */
+  --width-script: 96px; /* 대본 모양의 이름 칸. 폰은 64px */
+  --height-stage: 30vh; /* 무대 모양에서 글 위로 보이는 그림의 높이 */
+  --height-space: min(60vh, 560px); /* 메모리를 넓게 볼 때 */
+  --size-avatar-header: 36px;
+  --size-point: 3px; /* 메모리 공간의 점. 반지름이에요 */
+  --size-point-used: 5px;
+  --motion-turn: 600ms; /* 메모리 공간이 도는 시간 */
+  --motion-panel: 200ms;
+  --mix-wall: 45%;
+  --mix-person: 18%; /* 말풍선에 사람 색을 섞는 양 */
+  --width-nav: 244px;
+  --width-list: 344px; /* 대화방과 문서의 목록 칸 */
+  --width-portrait: 340px; /* 캐릭터 화면의 큰 그림 */
+  --width-popover: 320px;
+  --width-cell: 72px;
+  --width-number: 56px;
+  --width-tile-small: 108px;
+  --width-side: 232px; /* 설정의 갈래, 캐릭터의 목차 */
+  --width-settings: 960px; /* 설정 창 */
+  --width-story: 680px;
+  --width-form: 760px;
+  --width-page: 1120px;
+  --width-options: 264px; /* 뷰와 필터처럼 안에서 단을 넘기는 창 */
+  --width-dialog: 400px;
+  --width-tooltip: 256px;
+  --width-window-button: 38px;
+  --size-youtube-dock: 200px; /* YouTube 공식 최소 재생 영역(200×200) */
+  --width-window: calc(var(--width-window-button) * 3 + var(--space-4)); /* 최소화, 최대화, 닫기 */
+  --width-label: 68px;
+  --width-tile: 168px; /* 격자 카드 한 장의 가장 좁은 폭 */
+
+  /* 높이 */
+  --height-bar: 40px; /* 맨 윗줄. 본문과 같은 바탕이에요 */
+  --height-hero: 372px;
+  --height-button: 40px;
+  --height-property: 36px;
+  --height-row: 32px;
+  --height-item: 52px; /* 두 줄짜리 목록 */
+  --height-setting: 48px; /* 설정 한 줄 */
+  --height-settings: 760px;
+  --height-control: 32px;
+  --height-control-small: 24px;
+  --height-action: 32px; /* 메시지의 복사, 편집 같은 버튼 */
+  --height-pill: 28px;
+  --height-switch: 20px;
+  --width-switch: 32px;
+  --height-meter: 6px;
+  --height-composer-max: 160px;
+  --height-banner: 300px;
+
+  /* 그림 비율 */
+  --ratio-portrait: 0.78;
+  --ratio-photo: 1.55;
+
+  /* 얼굴과 아이콘 */
+  --size-avatar-small: 20px;
+  --size-avatar-medium: 24px;
+  --size-avatar-large: 28px;
+  --size-avatar-item: 32px;
+  --size-face: 72px; /* 한 줄로 늘어놓는 동그란 얼굴 */
+  --size-knob: 16px;
+  --size-app: 60px;
+  --size-app-gap: 44px;
+  --size-icon: 16px;
+  --bleed-icon: 9px; /* 32px 버튼의 상자 끝에서 보이는 그림까지. 끝에 놓는 버튼을 이만큼 밖으로 내밀면 그림이 글과 카드의 선에 맞아요 */
+  --bleed-icon-small: 5px; /* 24px 버튼 */
+  --size-icon-small: 12px;
+  --size-icon-medium: 20px;
+  --size-icon-large: 24px;
+  --size-icon-panel: 14px; /* 옆 패널 안 */
+  --size-icon-dialog: var(--size-icon); /* 옆 패널에서 연 창은 원래 크기로 */
+
+  /* 화면 여백 */
+  --space-page: var(--space-24);
+  --space-message: var(--space-20);
+  --space-indent: calc(var(--size-avatar-large) + var(--space-8));
+  --space-section: var(--space-32); /* 묶음과 다음 소제목 사이 */
+  --space-heading: var(--space-12); /* 소제목과 그 내용 사이. 위보다 좁아서 제목이 아래에 속해 보여요 */
+
+  /* 선 */
+  --stroke-thin: 1px;
+  --stroke-thick: 2px;
+  --stroke-focus: 2px;
+
+  /* 레이어 (작을수록 아래) */
+  --layer-beneath: -1; /* 창보다 아래에서 누름만 받는 것 */
+  --layer-art: 0;
+  --layer-content: 1;
+  --layer-bar: 2;
+  --layer-drawer: 3;
+  --layer-tooltip: 5;
+
+  /* 움직임 */
+  --motion-hover: 100ms;
+  --motion-enter: 200ms; /* 나타나고 사라지기 */
+  --motion-auto: 1600ms; /* 자동으로 다음 대사 */
+  --motion-writing: 1200ms;
+  --motion-art: running;
+  --ease-out: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.8, 0, 0.2, 1);
+
+  --shift-enter: var(--space-8); /* 도착하는 것이 떠오르는 거리 */
+  --scale-enter: 0.96; /* 창이 열리기 시작하는 크기 */
+
+  /* 화면 키보드가 덮은 높이. environment.svelte.ts가 <html>에 적어요 */
+  --keyboard: 0px;
+
+  /* 투명도 */
+  --opacity-disabled: 0.4;
+  --opacity-hover: 0.9;
+  --opacity-off: 0.4; /* 꺼 둔 항목의 그림 */
+  --opacity-away: 0.2; /* 검색에서 빠진 점 */
+
+  /* 색이 있는 버튼은 올리면 10%, 누르면 20% --color-tone-shift 쪽으로 변해요 */
+  --mix-hover: 10%;
+  --mix-pressed: 20%;
+  --mix-tile: 60%; /* 글자 카드의 옅은 색 */
+}
+
+/* 손가락으로 누르는 기기(안드로이드): 버튼의 보이는 크기는 컴퓨터와 거의 같고, 누르는 자리만 위아래로 44px까지 투명하게 넓혀요(base.css).
+   줄 전체를 누르는 것과 줄마다 버튼이 있는 것은 줄이 44px이라 누르는 자리가 겹치지 않아요 */
+:root[data-input='touch'] {
+  --size-touch: 44px;
+  --height-property: 44px;
+  --height-pick: 40px; /* 고르는 칸은 글 쓰는 칸과 같은 높이 */
+  --height-row: 44px;
+  --height-item: 56px;
+  --height-control-small: 28px;
+  --height-action: 28px;
+  --height-pill: 32px;
+}
+
+/* 좁은 화면: 바깥 여백을 줄이고 본문을 프사 아래로 내려 글 폭을 넓혀요 */
+:root[data-size='small'],
+:root[data-size='medium'] {
+  --width-script: 64px;
+  --space-page: var(--space-16);
+  --space-indent: 0px;
+  --height-hero: 384px;
+  --height-banner: 200px;
+  --width-tile: 140px;
+  --size-app-gap: 0px;
+}
+
+/* 움직임 줄이기를 켠 사람에게는 멈춰서 보여 줘요 */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-turn: 0ms;
+    --motion-panel: 0ms;
+    --motion-hover: 0ms;
+    --motion-enter: 0ms;
+    --motion-writing: 0ms;
+    --motion-art: paused;
+  }
+}

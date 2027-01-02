@@ -1,0 +1,1079 @@
+/* 화면 글자: 역할의 크기(14px, 12px)는 그대로 두고, 보이는 크기를 도트가 또렷한 12px로 줄여요.
+   도트 글꼴은 화면의 점과 정수로 맞을 때만 또렷해서, 윈도우 배율마다 맞는 글꼴로 바꿔요. */
+@font-face {
+  font-family: 'Terminal UI';
+  src: url('../fonts/Galmuri11.woff2') format('woff2');
+  size-adjust: 85.714%; /* 14px → 12px */
+}
+@font-face {
+  font-family: 'Terminal Small';
+  src: url('../fonts/Galmuri11.woff2') format('woff2'); /* 12px 그대로 */
+}
+@font-face {
+  font-family: 'Terminal Page';
+  src: url('../fonts/Galmuri11-Bold.woff2') format('woff2');
+  font-weight: 700;
+  size-adjust: 85.714%; /* 28px → 24px */
+}
+@media (min-resolution: 1.2dppx) and (max-resolution: 1.39dppx) {
+  /* 125%: 12px가 점 15개라 갈무리14 */
+  @font-face {
+    font-family: 'Terminal UI';
+    src: url('../fonts/Galmuri14.woff2') format('woff2');
+    size-adjust: 85.714%;
+  }
+  @font-face {
+    font-family: 'Terminal Small';
+    src: url('../fonts/Galmuri14.woff2') format('woff2');
+  }
+}
+@media (min-resolution: 1.4dppx) and (max-resolution: 1.69dppx) {
+  /* 150%: 점 20개인 13.3px, 갈무리9의 두 배 */
+  @font-face {
+    font-family: 'Terminal UI';
+    src: url('./Galmuri9.woff2') format('woff2');
+    size-adjust: 95.238%;
+  }
+  @font-face {
+    font-family: 'Terminal Small';
+    src: url('./Galmuri9.woff2') format('woff2');
+    size-adjust: 111.111%;
+  }
+}
+@media (min-resolution: 1.7dppx) and (max-resolution: 1.89dppx) {
+  /* 175%: 점 20개인 11.4px, 갈무리9의 두 배 */
+  @font-face {
+    font-family: 'Terminal UI';
+    src: url('./Galmuri9.woff2') format('woff2');
+    size-adjust: 81.633%;
+  }
+  @font-face {
+    font-family: 'Terminal Small';
+    src: url('./Galmuri9.woff2') format('woff2');
+    size-adjust: 95.238%;
+  }
+}
+
+/* 터미널 — 옛날 CRT 모니터에 뜬 터미널. 검은 남색 바탕, 하늘색 도트 글자, 지금 줄만 흰색.
+   바탕이 어두운 한 가지 모습이에요. */
+[data-theme='terminal'] {
+  color-scheme: dark;
+  --mix-off: 46%;
+  --color-canvas: #01050f;
+  --color-main: #01050f;
+  --color-nav: #01050f;
+  --color-panel: #01050f;
+  --color-composer: #01050f;
+  --color-popover: #04101f;
+  --color-quote: #071a2e;
+
+  --color-card: #ffffff00;
+  --color-field: #0a1d33;
+  --color-sunken: #0a1d33;
+  --color-selected: #8fdbe8;
+
+  --color-text: #c4e9f1;
+  --color-text-soft: #8fcddb;
+  --color-text-faint: #6aa7bb;
+  --color-label: #8fcddb;
+  --color-on-selected: #01050f;
+
+  --color-line: #1b4668;
+  --color-line-strong: #2f6f98;
+  --color-focus: #f2fcff;
+
+  --color-accent: #8fdbe8;
+  --color-on-accent: #01050f;
+  --color-accent-text: #8fdbe8;
+  --color-accent-soft: #0a1d33;
+  --color-tone-shift: #ffffff;
+  --color-badge: #8fdbe8;
+  --color-on-badge: #01050f;
+  --color-switch-off: #1b4668;
+  --color-knob: #8fcddb;
+  --color-knob-on: #01050f;
+
+  --color-scope-global: #0f2a48;
+  --color-on-scope-global: #c4e9f1;
+  --color-scope-character: #0f2a48;
+  --color-on-scope-character: #c4e9f1;
+  --color-scope-story: #0f2a48;
+  --color-on-scope-story: #c4e9f1;
+
+  --color-inverse: #c4e9f1;
+  --color-on-inverse: #01050f;
+  --color-scrim: #000208b3;
+  --color-on-avatar: #8fdbe8;
+  --mix-character: 0%;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #f39aa4;
+  --color-red-fill: #f39aa4;
+  --color-on-red: #01050f;
+  --color-red-soft: #31232d;
+  --color-red-mark: #4e353f;
+  --color-orange-text: #f0a882;
+  --color-orange-fill: #f0a882;
+  --color-on-orange: #01050f;
+  --color-orange-soft: #312626;
+  --color-orange-mark: #4d3934;
+  --color-yellow-text: #e0c27a;
+  --color-yellow-fill: #e0c27a;
+  --color-on-yellow: #01050f;
+  --color-yellow-soft: #2e2b24;
+  --color-yellow-mark: #484131;
+  --color-green-text: #8fd0a0;
+  --color-green-fill: #8fd0a0;
+  --color-on-green: #01050f;
+  --color-green-soft: #1d2e2c;
+  --color-green-mark: #2e463d;
+  --color-teal-text: #79d3cf;
+  --color-teal-fill: #79d3cf;
+  --color-on-teal: #01050f;
+  --color-teal-soft: #192e35;
+  --color-teal-mark: #27474c;
+  --color-sky-text: #86cdf0;
+  --color-sky-fill: #86cdf0;
+  --color-on-sky: #01050f;
+  --color-sky-soft: #1c2d3c;
+  --color-sky-mark: #2c4557;
+  --color-blue-text: #93b4f7;
+  --color-blue-fill: #93b4f7;
+  --color-on-blue: #01050f;
+  --color-blue-soft: #1e283d;
+  --color-blue-mark: #303d59;
+  --color-purple-text: #bba6f2;
+  --color-purple-fill: #bba6f2;
+  --color-on-purple: #01050f;
+  --color-purple-soft: #26253c;
+  --color-purple-mark: #3d3958;
+  --color-pink-text: #e5a0cf;
+  --color-pink-fill: #e5a0cf;
+  --color-on-pink: #01050f;
+  --color-pink-soft: #2f2435;
+  --color-pink-mark: #4a374c;
+  /* 무지개 색 끝 */
+
+  /* 화면 글자는 도트, 오래 읽는 이야기 글은 폭이 일정한 코딩 글꼴 */
+  --font-ui: 'Terminal UI', monospace;
+  --font-small: 'Terminal Small', monospace;
+  --font-story: 'IBM Plex Mono', 'Nanum Gothic Coding', 'Galmuri Story', monospace; /* 한글은 나눔고딕코딩, 따옴표와 숫자는 Plex Mono */
+  --font-title: 'Galmuri Title', monospace;
+  --font-code: var(--font-story);
+
+  --radius-small: 0px;
+  --radius-badge: 0px;
+  --radius-control: 0px;
+  --radius-card: 0px;
+  --radius-dialog: 0px;
+  --radius-bubble: 0px;
+  --radius-app: 0px;
+  --radius-round: 0px;
+  --stroke-card: 1px;
+  --stroke-row: var(--stroke-thin);
+  --color-card-line: #ffffff00;
+  --stroke-tray: 0px;
+  --inset-card: 0px;
+  --shadow-composer: 0 0 #00000000;
+  --shadow-popover: 0 0 #00000000;
+
+  --art-margin: none;
+  --art-chapter-height: 392px;
+  --art-chapter-top: 0px;
+
+  /* 사진: 밝기만 남겨 다섯 단계의 파랑으로 끊고, 그 위에 주사선(--scan)을 덮어요 */
+  --art-crt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='crt' color-interpolation-filters='sRGB'%3E%3CfeColorMatrix values='0.550 0.400 0.050 0 0 0.550 0.400 0.050 0 0 0.550 0.400 0.050 0 0 0 0 0 1 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0.004 0.004 0.039 0.039 0.102 0.102 0.102 0.412 0.412 0.412 0.902 0.902'/%3E%3CfeFuncG type='discrete' tableValues='0.020 0.020 0.173 0.173 0.400 0.400 0.400 0.776 0.776 0.776 0.973 0.973'/%3E%3CfeFuncB type='discrete' tableValues='0.071 0.071 0.337 0.337 0.651 0.651 0.651 0.894 0.894 0.894 0.988 0.988'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3C/svg%3E#crt");
+  --art-image-filter: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='crt' color-interpolation-filters='sRGB'%3E%3CfeColorMatrix values='0.473 0.344 0.043 0 0 0.473 0.344 0.043 0 0 0.473 0.344 0.043 0 0 0 0 0 1 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncR type='discrete' tableValues='0.004 0.004 0.039 0.039 0.102 0.102 0.102 0.412 0.412 0.412 0.902 0.902'/%3E%3CfeFuncG type='discrete' tableValues='0.020 0.020 0.173 0.173 0.400 0.400 0.400 0.776 0.776 0.776 0.973 0.973'/%3E%3CfeFuncB type='discrete' tableValues='0.071 0.071 0.337 0.337 0.651 0.651 0.651 0.894 0.894 0.894 0.988 0.988'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3C/svg%3E#crt"); /* 이야기 속 사진은 넓은 흰 면이 눈부시지 않게 조금 어둡게 */
+  --art-avatar-filter: var(--art-crt);
+  --scan-gap: 3px; /* 주사선 한 벌의 높이와 그중 어두운 줄. 화면의 점에 딱 떨어지게 아래에서 배율마다 바꿔요 */
+  --scan-dark: 1px;
+  --scan: repeating-linear-gradient(#01050f99 0 var(--scan-dark), #ffffff00 0 var(--scan-gap));
+
+  --weight-section: 400;
+  --font-section: var(--font-ui);
+  --font-panel: var(--font-14); /* 보이는 크기는 본문과 같은 12px */
+  --font-panel-note: var(--font-12);
+  --font-panel-section: var(--font-14);
+  --line-panel: var(--line-20);
+  --text-chapter: 400 14px / 24px var(--font-ui);
+  --text-title: 700 48px / 60px var(--font-title);
+  --text-page: 700 var(--font-28) / var(--line-38) 'Terminal Page', monospace;
+  font-synthesis: none;
+}
+
+/* 주사선이 화면의 점과 어긋나면 굵기가 들쭉날쭉해져요. 배율마다 점 단위로 맞춰요 */
+@media (min-resolution: 1.2dppx) {
+  [data-theme='terminal'] {
+    --scan-gap: 2.4px; /* 125%: 점 3개 중 1개 */
+    --scan-dark: 0.8px;
+  }
+}
+@media (min-resolution: 1.4dppx) {
+  [data-theme='terminal'] {
+    --scan-gap: calc(8px / 3); /* 150%: 점 4개 중 1개 */
+    --scan-dark: calc(2px / 3);
+  }
+}
+@media (min-resolution: 1.7dppx) {
+  [data-theme='terminal'] {
+    --scan-gap: calc(20px / 7); /* 175%: 점 5개 중 2개 */
+    --scan-dark: calc(8px / 7);
+  }
+}
+@media (min-resolution: 1.9dppx) {
+  [data-theme='terminal'] {
+    --scan-gap: 3px; /* 200% 이상과 폰: 점 6개부터 */
+    --scan-dark: 1px;
+  }
+}
+
+/* ── 프사와 그림: CRT 모니터 ── */
+[data-theme='terminal'][data-theme] [data-part='face'] {
+  position: relative;
+  outline: 1px solid var(--color-line-strong);
+}
+/* 사진이 없으면 켜진 화면에 첫 글자만 */
+[data-theme='terminal'][data-theme] [data-part='face'] > span {
+  background-color: #0a2c56 !important;
+  color: #a9e6f2 !important;
+}
+[data-theme='terminal'][data-theme] :is([data-part='face'], .cover, .last, [data-part='images'] > span)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--scan);
+  pointer-events: none;
+}
+[data-theme='terminal'][data-theme] [data-part='images'] > span {
+  position: relative;
+}
+
+/* ── 표지: 점선 액자의 그림, 액자 위의 이름표, 도트 제목 ── */
+[data-theme='terminal'] {
+  --frame-width: 216px;
+  --frame-height: 288px;
+  --frame-top: 80px;
+}
+[data-theme='terminal'][data-theme] [data-part='chapter'] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: calc(var(--frame-top) + var(--frame-height) + var(--space-24) - var(--height-bar));
+}
+[data-theme='terminal'][data-theme] [data-part='chapter'] > [data-part='chapter-number'] {
+  position: absolute;
+  top: calc(var(--frame-top) - var(--height-bar) - 18px);
+  left: calc(100% - var(--space-page) - var(--frame-width) - 1px);
+}
+[data-theme='terminal'][data-theme] [data-part='chapter'] > :is([data-part='chapter-title'], [data-part='chapter-place']) {
+  margin-right: calc(var(--frame-width) + var(--space-24));
+}
+[data-theme='terminal'][data-theme] [data-part='chapter-place'] {
+  word-break: keep-all;
+}
+/* 글자 한 칸(4px)마다 아랫줄이 한 톤 어두워요 */
+[data-theme='terminal'][data-theme] [data-part='chapter-title'] {
+  overflow-wrap: anywhere;
+  color: #00000000;
+  background: repeating-linear-gradient(#c4eff7 0 3px, #5fb6d8 0 4px) 0 var(--space-4);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'] > * {
+  --art-right: calc(max(0px, (100% - var(--width-story) - var(--space-page) * 2) / 2) + var(--space-page));
+}
+/* 그림. 바꾸려면 --art-panel에 사진 주소를 넣으면 돼요. 색과 주사선은 저절로 입혀져요 */
+[data-theme='terminal'] {
+  --art-panel: url('./panel.webp');
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(3) {
+  right: var(--art-right);
+  top: var(--frame-top);
+  width: var(--frame-width);
+  height: var(--frame-height);
+  background: var(--art-panel) 50% 30% / cover no-repeat;
+  image-rendering: pixelated;
+  filter: var(--art-crt);
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(4) {
+  right: var(--art-right);
+  top: var(--frame-top);
+  width: var(--frame-width);
+  height: var(--frame-height);
+  outline: 1px dashed #8fdbe8;
+}
+/* 이야기 중간의 장에는 액자 없이 제목만 */
+[data-theme='terminal'][data-theme] [data-part='messages'] > [data-region='chapter'] > [data-art] {
+  display: none;
+}
+[data-theme='terminal'][data-theme] [data-part='messages'] > [data-region='chapter'] > [data-part='chapter'] {
+  min-height: 0;
+}
+[data-theme='terminal'][data-theme] [data-part='messages'] > [data-region='chapter'] > [data-part='chapter'] > [data-part='chapter-number'] {
+  position: static;
+  align-self: flex-start;
+}
+[data-theme='terminal'][data-theme] [data-part='messages'] > [data-region='chapter'] > [data-part='chapter'] > :is([data-part='chapter-title'], [data-part='chapter-place']) {
+  margin-right: 0;
+}
+
+/* 목차 탭의 그림도 같은 화면 */
+[data-theme='terminal'][data-theme] [data-part='chapter-picture']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+/* 가끔 지지직: 때는 burst.ts가 정해요(data-burst). 가로줄이 어긋나고 잡음이 한 번 지나가요. 그 사이에는 아무 움직임이 없어요 */
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(4),
+[data-theme='terminal'][data-theme] [data-part='chapter-picture']::after {
+  background: url('./static.webp') 0 0 / 0 0 repeat-x, var(--scan);
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(3) {
+  overflow: clip;
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'][data-burst] > :nth-child(3)::before,
+[data-theme='terminal'][data-theme] [data-art='chapter'][data-burst] > :nth-child(3)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: inherit;
+  animation: terminal-tear 0.56s steps(1) both;
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'][data-burst] > :nth-child(3)::after {
+  animation-name: terminal-slip;
+}
+[data-theme='terminal'][data-theme] [data-burst='2']:is([data-art], [data-part]) > :nth-child(3)::before {
+  animation-direction: reverse;
+}
+[data-theme='terminal'][data-theme] [data-burst='3']:is([data-art], [data-part]) > :nth-child(3)::before {
+  animation-duration: 0.32s;
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'][data-burst] > :nth-child(4),
+[data-theme='terminal'][data-theme] [data-part='chapter-picture'][data-burst]::after {
+  animation: terminal-static 0.56s steps(1) both;
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'][data-burst='2'] > :nth-child(4),
+[data-theme='terminal'][data-theme] [data-part='chapter-picture'][data-burst='2']::after {
+  animation-direction: reverse;
+}
+@keyframes terminal-tear {
+  0% {
+    clip-path: inset(14% 0 74%);
+    translate: 10px 0;
+  }
+  14% {
+    clip-path: polygon(0 40%, 100% 40%, 100% 46%, 0 46%, 0 58%, 100% 58%, 100% 61%, 0 61%);
+    translate: -16px 0;
+  }
+  28% {
+    clip-path: inset(22% 0 62%);
+    translate: 5px 0;
+  }
+  42%,
+  56% {
+    clip-path: inset(100% 0 0);
+    translate: 0 0;
+  }
+  70% {
+    clip-path: polygon(0 66%, 100% 66%, 100% 78%, 0 78%, 0 84%, 100% 84%, 100% 86%, 0 86%);
+    translate: 13px 0;
+  }
+  84%,
+  100% {
+    clip-path: inset(100% 0 0);
+    translate: 0 0;
+  }
+}
+@keyframes terminal-slip {
+  0%,
+  28%,
+  100% {
+    clip-path: inset(100% 0 0);
+  }
+  14% {
+    clip-path: inset(70% 0 18%);
+    translate: 7px 0;
+  }
+  56% {
+    clip-path: polygon(0 8%, 100% 8%, 100% 11%, 0 11%, 0 30%, 100% 30%, 100% 37%, 0 37%);
+    translate: -9px 0;
+  }
+  70% {
+    clip-path: inset(100% 0 0);
+  }
+}
+@keyframes terminal-static {
+  0% {
+    background-size: 256px 48px, auto;
+    background-position: 0 12%, 0 0;
+  }
+  14% {
+    background-size: 256px 28px, auto;
+    background-position: 90px 46%, 0 0;
+  }
+  28% {
+    background-size: 256px 48px, auto;
+    background-position: 170px 64%, 0 0;
+  }
+  42% {
+    background-size: 0 0, auto;
+  }
+  70% {
+    background-size: 256px 36px, auto;
+    background-position: 40px 84%, 0 0;
+  }
+  84%,
+  100% {
+    background-size: 0 0, auto;
+  }
+}
+/* 그림 속 전깃줄이 점선이 되어 화면 밖으로 */
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(1) {
+  right: calc(var(--art-right) + var(--frame-width));
+  top: calc(var(--frame-top) - 90px);
+  width: 900px;
+  height: 420px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-900 -90 900 420' width='900' height='420' fill='none' stroke-width='2'%3E%3Cpath d='M0 68C-90 40-200 28-330 74S-640 150-900 20' stroke='%237ccfe6' stroke-dasharray='2 6'/%3E%3Cpath d='M0 104C-110 128-230 96-350 40S-560-60-700-90' stroke='%231f6496' stroke-dasharray='2 4'/%3E%3Cpath d='M0 104C-80 150-260 190-420 150S-700 100-900 190' stroke='%23123c66' stroke-dasharray='2 4'/%3E%3C/svg%3E");
+}
+[data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(2) {
+  left: calc(100% - var(--art-right));
+  top: calc(var(--frame-top) - 90px);
+  width: 700px;
+  height: 420px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -90 700 420' width='700' height='420' fill='none' stroke-width='2'%3E%3Cpath d='M0 132C70 160 150 150 230 90S420-20 700 10' stroke='%231f6496' stroke-dasharray='2 4'/%3E%3Cpath d='M0 132C90 110 160 40 200-90' stroke='%23123c66' stroke-dasharray='2 6'/%3E%3Cpath d='M0 132C60 190 90 260 100 330' stroke='%23123c66' stroke-dasharray='2 6'/%3E%3C/svg%3E");
+}
+:is([data-size='small'], [data-size='medium']) [data-theme='terminal'],
+[data-theme='terminal']:is([data-size='small'], [data-size='medium']) {
+  --frame-width: 144px;
+  --frame-height: 192px;
+  --art-chapter-height: 296px;
+}
+:is([data-size='small'], [data-size='medium']) [data-theme='terminal'][data-theme] [data-part='chapter'] > [data-part='chapter-title'],
+[data-theme='terminal'][data-theme]:is([data-size='small'], [data-size='medium']) [data-part='chapter'] > [data-part='chapter-title'] {
+  margin-right: calc(var(--frame-width) + var(--space-8));
+}
+/* 폰에서는 점선이 제목을 가로지르지 않게 빼요 */
+:is([data-size='small'], [data-size='medium']) [data-theme='terminal'][data-theme] [data-art='chapter'] > :nth-child(-n + 2),
+[data-theme='terminal'][data-theme]:is([data-size='small'], [data-size='medium']) [data-art='chapter'] > :nth-child(-n + 2) {
+  display: none;
+}
+/* 표지 그림을 끄면 제목만 */
+[data-theme='terminal'][data-picture='off'] {
+  --frame-width: 0px;
+  --frame-height: 0px;
+  --art-chapter-height: 0px;
+}
+[data-theme='terminal'][data-theme][data-picture='off'] [data-art='chapter'] {
+  display: none;
+}
+[data-theme='terminal'][data-theme][data-picture='off'] [data-part='chapter'] > [data-part='chapter-number'] {
+  position: static;
+  align-self: flex-start;
+}
+
+/* ── 메시지: 지나간 줄은 하늘색, 지금 줄만 흰색 ── */
+[data-theme='terminal'][data-theme] article[data-part='message'] [data-part='message-body'] {
+  --color-text: #9ad4e0;
+}
+[data-theme='terminal'][data-theme] article[data-part='message']:last-of-type [data-part='message-body'] {
+  --color-text: #f4fdff;
+}
+/* 번호 | 메시지 | 프사. 프사가 없어도 칸은 남아서 글의 폭이 늘 같아요(--column = 프사의 폭 + 사이).
+   [정보], [액션버튼], [추론]은 --label 폭의 칸으로 줄을 맞춰요. 말풍선, 카드, 대본 모양은 원래 자리를 써요 */
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] {
+  container: message / inline-size;
+  display: block;
+  position: relative;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > * {
+  --portrait: 128px;
+  --column: 148px;
+  --number: 56px;
+  --label: 76px;
+  --line: 20px;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > :is([data-part='message-head'], [data-part='message-body'], [data-part='message-foot']) {
+  display: block;
+  padding-left: var(--number);
+  padding-right: var(--column);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-head'] {
+  min-height: 0;
+  padding-left: calc(var(--number) + var(--label));
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-body'] {
+  margin-top: var(--space-4);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-foot'] > [data-part] {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-foot']:not(:has(> :not([data-part]))) {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face'] {
+  display: block;
+  float: right;
+  width: var(--portrait);
+  margin-right: calc(var(--column) * -1);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face'] > [data-part='face'] {
+  display: flex;
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: 4 / 5;
+  border-radius: 0;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face']:not(:has(img)) > [data-part='face'] {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face'] img {
+  object-position: 50% 35%;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face'] ~ [data-part='message-name'] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-id'] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  line-height: var(--line);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-log'] {
+  display: inline;
+  color: var(--color-text-soft);
+  line-height: var(--line);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-log']::after {
+  content: attr(data-log);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-log']::before {
+  content: '[정보]:' / '';
+  display: inline-block;
+  width: var(--label);
+  margin-left: calc(var(--label) * -1);
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-log'][data-log=''] {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-marks'] {
+  display: inline-flex;
+  align-items: center;
+  height: var(--line);
+  margin-left: var(--space-4);
+  vertical-align: top;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-marks']:not(:has(*)) {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] {
+  align-items: center;
+  height: var(--line);
+  margin: 0 0 0 calc(var(--label) * -1);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions']:not(:has(button)) {
+  display: none;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions']::before {
+  content: '[액션버튼]:' / '';
+  flex: none;
+  width: var(--label);
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] > span > button {
+  width: 22px;
+  height: 22px;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] > span > button:first-of-type {
+  margin-left: -5px;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] > span > button > .icon {
+  --glyph: 14px;
+}
+/* 터치: 줄을 24px로 띄우고, 버튼의 누르는 자리는 위아래로 넓혀요 */
+[data-theme='terminal'][data-input='touch']:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > * {
+  --line: 24px;
+}
+[data-theme='terminal'][data-input='touch']:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] > span > button {
+  width: 28px;
+}
+[data-theme='terminal'][data-input='touch']:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-actions'] > span > button::before {
+  inset: -11px 0;
+}
+/* 자리가 좁으면 프사가 줄고, 번호는 메시지 위의 한 줄로 올라가요 */
+@container message (max-width: 599px) {
+  [data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > * {
+    --portrait: 80px;
+    --column: 92px;
+    --number: 0px;
+  }
+  [data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-head']:has([data-part='message-id']) {
+    padding-top: var(--line);
+  }
+  [data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-head']:has([data-part='message-id']) > [data-part='message-face'] {
+    margin-top: calc(var(--line) * -1);
+  }
+  [data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-marks'] {
+    position: absolute;
+    top: 0;
+    left: var(--label);
+    margin-left: 0;
+  }
+}
+/* 추론: [추론]: 12초 동안 생각함. 누르면 그 자리에 추론이 나오고, 다시 누르면 닫혀요. 정보 줄과 같은 두 칸 */
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary {
+  display: flex;
+  gap: 0;
+  min-height: var(--line, 20px);
+  color: var(--color-text-soft);
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary::before {
+  content: '[추론]:';
+  position: static;
+  flex: none;
+  width: var(--label);
+  padding-right: 7px;
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary > .icon,
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'][open] > summary > .title {
+  display: none;
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'][open] {
+  display: grid;
+  grid-template-columns: var(--label, auto) minmax(0, 1fr);
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'][open] > summary {
+  align-self: start;
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > p {
+  margin-top: calc((var(--line, 20px) - 26px) / 2); /* 첫 줄이 [추론]과 같은 높이에 */
+  padding: 0;
+  border: 0;
+  font: 400 14px / 26px var(--font-story);
+  color: var(--color-text-soft);
+  white-space: pre-line;
+}
+@media (hover: hover) {
+  [data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary:hover,
+  [data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary:hover::before {
+    color: #ffffff;
+  }
+}
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='thoughts'] > summary:is(:focus-visible, :active) {
+  color: #ffffff;
+}
+
+/* 대사 옆의 얼굴은 없애고 이름과 글만 */
+[data-theme='terminal'][data-theme] [data-part='message-body'] [data-part='dialogue'] > [data-part='face'] {
+  display: none;
+}
+/* 쓰는 중: 점 세 개 대신 깜박이는 커서 하나 */
+[data-theme='terminal'][data-theme] [data-part='writing'] > i {
+  display: none;
+}
+[data-theme='terminal'][data-theme] [data-part='writing']::before {
+  content: '';
+  width: 8px;
+  height: 18px;
+  background-color: #f4fdff;
+  animation: terminal-cursor 1.1s steps(1) infinite;
+  animation-play-state: var(--motion-art);
+}
+/* 구분선은 모두 주석 줄: // ============. 낭독기는 읽지 않아요 */
+[data-theme='terminal'][data-theme] [data-part='moment'] {
+  gap: 0;
+  overflow: hidden;
+  font: 400 12px / 16px var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='moment']::before {
+  content: '//\00a0' / '';
+  flex: none;
+  height: auto;
+  background: none;
+  color: var(--color-line-strong);
+}
+[data-theme='terminal'][data-theme] [data-part='moment']::after {
+  content: '====================================================================================================================================================================================================================================================================================================================================================================================================================================' / '';
+  flex: 1 1 0;
+  overflow: hidden;
+  height: auto;
+  background: none;
+  color: var(--color-line-strong);
+  white-space: nowrap;
+}
+[data-theme='terminal'][data-theme] [data-part='moment'] > * {
+  padding-right: 6px;
+}
+/* ── 입력줄: 상자 대신 점선 하나와 > 커서 ── */
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer'] {
+  position: relative;
+  padding: 20px 0 0;
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer']::after {
+  content: '// ====================================================================================================================================================================================================================================================================================================================================================================================================================================' / '';
+  position: absolute;
+  inset: 0 0 auto;
+  overflow: hidden;
+  font: 400 12px / 16px var(--font-small);
+  white-space: nowrap;
+  color: var(--color-line-strong);
+  pointer-events: none;
+}
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer']:focus-within::after {
+  color: var(--color-text-soft);
+}
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer']::before {
+  content: '>' / '';
+  grid-row: 2;
+  grid-column: 2;
+  align-self: end;
+  justify-self: start;
+  color: var(--color-accent);
+  font: var(--text-body);
+  line-height: var(--height-control);
+  pointer-events: none;
+}
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer'] > textarea {
+  padding-left: 14px;
+  caret-color: #f4fdff;
+  caret-shape: block;
+}
+/* 아직 누르지 않은 빈 입력줄에서 깜박이는 커서. 누르면 진짜 커서로 바뀌어요 */
+[data-theme='terminal'][data-theme] .composer > form[data-region='composer'] > textarea:placeholder-shown:not(:focus) {
+  text-indent: 12px;
+  background: linear-gradient(#f4fdff 0 0) 16px 50% / 6px 14px no-repeat;
+  animation: terminal-line 1.1s steps(1) infinite;
+  animation-play-state: var(--motion-art);
+}
+@keyframes terminal-cursor {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes terminal-line {
+  50% {
+    background-size: 0 0;
+  }
+}
+
+/* ── 메뉴, 버튼, 막대 ── */
+[data-theme='terminal'] [data-region='popover'] {
+  --color-line: #2f6f98;
+  --color-field: #0a1d33;
+}
+/* 글자 버튼은 상자 대신 대괄호 */
+[data-theme='terminal'][data-theme] :is(button.plain.sc-press, button.sc-press[data-tone='danger-soft']) {
+  --press-rest: #ffffff00;
+  --edge: #ffffff00;
+  gap: 8px;
+}
+[data-theme='terminal'][data-theme] :is(button.plain.sc-press, button.sc-press[data-tone='danger-soft'])::before {
+  content: '[' / '';
+  position: static;
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] :is(button.plain.sc-press, button.sc-press[data-tone='danger-soft'])::after {
+  content: ']' / '';
+  color: var(--color-text-faint);
+}
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='terminal'] [data-region='quote'] {
+  --color-field: var(--color-quote);
+}
+
+/* ── 이름표: 틀의 왼쪽 위 바깥에 붙는 작은 띠. 글은 모두 원래 있던 이름이에요 ── */
+[data-theme='terminal'] {
+  --strip: #123255;
+  --strip-height: 18px;
+}
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face']::before,
+[data-theme='terminal'][data-theme] [data-part='chapter'] > [data-part='chapter-number'],
+[data-theme='terminal'][data-theme] [data-part='section-head'] > h2,
+[data-theme='terminal'][data-theme]:not([data-size='small']) dialog.sc-over > .body > header > h2,
+[data-theme='terminal'][data-theme] [data-region='popover'].panel:not(.sheet, :has([role='listbox']))::before {
+  display: block;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
+  height: var(--strip-height);
+  padding: 0 8px;
+  overflow: hidden;
+  font: 400 12px / 18px var(--font-small);
+  color: var(--color-text-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background-color: var(--strip);
+}
+/* 프사: 인물의 이름. 낭독기는 숨겨 둔 이름을 읽으니 여기서는 안 읽어요 */
+[data-theme='terminal'][data-theme]:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] [data-part='message-face']::before {
+  content: attr(data-label) / '';
+  margin-left: -1px;
+}
+[data-theme='terminal'][data-theme] [data-part='section-head'] {
+  justify-content: space-between;
+}
+[data-theme='terminal'][data-theme] [data-part='section-head'] small {
+  font: inherit;
+}
+/* 창. 넘치는 글은 안쪽이 스크롤해서 이름표가 잘리지 않아요 */
+[data-theme='terminal'][data-theme]:not([data-size='small']) dialog.sc-over {
+  overflow: visible;
+}
+[data-theme='terminal'][data-theme]:not([data-size='small']) dialog.sc-over > .body {
+  max-height: inherit;
+  overflow-y: auto;
+}
+[data-theme='terminal'][data-theme]:not([data-size='small']) dialog.sc-over > .body > header {
+  justify-content: flex-end;
+}
+[data-theme='terminal'][data-theme]:not([data-size='small']) dialog.sc-over > .body > header > h2 {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+}
+/* 메뉴와 작은 창. 고르는 목록은 옆에 이름이 있어서 붙이지 않아요. 테두리를 바탕으로 그려서 이름표가 틀 바깥에 남아요 */
+[data-theme='terminal'][data-theme] [data-region='popover'].panel:not(.sheet, :has([role='listbox'])) {
+  padding-top: calc(var(--strip-height) + var(--space-4));
+  --frame: linear-gradient(var(--color-line-strong) 0 0);
+  background:
+    var(--frame) 0 var(--strip-height) / 100% 1px,
+    var(--frame) 0 100% / 100% 1px,
+    var(--frame) 0 100% / 1px calc(100% - var(--strip-height)),
+    var(--frame) 100% 100% / 1px calc(100% - var(--strip-height)),
+    linear-gradient(var(--color-background) 0 0) 0 100% / 100% calc(100% - var(--strip-height));
+  background-repeat: no-repeat;
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] [data-region='popover'].panel:not(.sheet, :has([role='listbox']))::before {
+  content: attr(aria-label);
+  margin: calc((var(--strip-height) + var(--space-4)) * -1) 0 var(--space-4) calc(var(--space-4) * -1);
+}
+
+/* ── 올림, 누름, 고름: 바탕은 그대로 두고 글자와 아이콘의 색만 바뀌어요.
+   보통은 하늘색, 올리거나 고르면 흰색. 밝은 바탕 위에서는 진한 파랑. 스위치와 글 쓰는 칸은 그대로예요 ── */
+[data-theme='terminal'][data-theme] aside[data-region='nav'] {
+  --color-text-soft: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] .sc-press {
+  --press-hover: #ffffff00;
+  --press-pressed: #ffffff00;
+  --press-selected: var(--press-rest, #ffffff00);
+  --press-selected-ink: #ffffff;
+}
+[data-theme='terminal'][data-theme] .sc-press:not([data-tone], [data-part='inverse'] *):is(:active, :focus-visible, [data-state='hover'], [aria-expanded='true'], [aria-pressed='true'], [aria-current='page'], [aria-selected='true'], [aria-checked='true']) {
+  background-color: var(--press-rest, #ffffff00);
+  --press-ink: #ffffff;
+  --color-text-soft: #ffffff;
+}
+[data-theme='terminal'][data-theme] :is(.sc-press[data-tone='accent'], .go > .sc-press, [data-part='inverse'] .sc-press):is(:active, :focus-visible, [aria-expanded='true']) {
+  --press-ink: #0b4672;
+}
+@media (hover: hover) {
+  [data-theme='terminal'][data-theme] .sc-press:not([data-tone], [data-part='inverse'] *):hover {
+    --press-ink: #ffffff;
+    --color-text-soft: #ffffff;
+  }
+  [data-theme='terminal'][data-theme] :is(.sc-press[data-tone='accent'], .go > .sc-press, [data-part='inverse'] .sc-press):hover {
+    --press-ink: #0b4672;
+  }
+}
+/* 고르지 않은 메뉴는 한 톤 낮춰서 고른 것이 보이게 */
+[data-theme='terminal'][data-theme] main nav .sc-press:not([aria-current='page'], :hover, :focus-visible, :active) {
+  --press-ink: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] .sc-pick:is(*, :hover, [aria-expanded='true']) {
+  --state: #ffffff00;
+}
+[data-theme='terminal'][data-theme] .sc-pick:is(:hover, [aria-expanded='true']) {
+  color: #ffffff;
+}
+/* 키보드로 옮길 때만 보이는 얇은 선 */
+[data-theme='terminal'][data-theme] :is(.sc-app, .sc-app *):focus-visible:not(.sc-field, .sc-field *) {
+  outline-width: 1px;
+}
+/* 오른쪽 패널과 본문 사이의 실선. 왼쪽은 앱이 그려요 */
+[data-theme='terminal'][data-theme] aside[data-region='panel'] {
+  box-shadow: inset 1px 0 0 var(--color-line-strong);
+}
+
+/* ── 이야기 카드: CRT 로그 창, 주사선, 대괄호 배지와 선택지 ── */
+[data-theme='terminal'][data-theme] [data-part='card'] {
+  position: relative;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: var(--scan);
+  pointer-events: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 1px dashed var(--color-accent);
+  border-radius: 0px;
+  background: var(--color-quote);
+  box-shadow: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card'],
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card'] [data-part='card']::after {
+  content: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge'] {
+  padding: 0;
+  border-radius: 0px;
+  background: #ffffff00;
+  color: var(--tone-ink);
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge']::before {
+  content: '[';
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-badge']::after {
+  content: ']';
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-main);
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='terminal'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 1px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'] {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 8px;
+  padding: var(--space-4) 0;
+  border-radius: 0px;
+  --press-rest: #ffffff00;
+  --edge: #ffffff00;
+  box-shadow: none;
+  font-family: var(--font-ui);
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']::before {
+  content: '[' / '';
+  position: static;
+  color: var(--color-text-faint);
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']::after {
+  content: ']' / '';
+  color: var(--color-text-faint);
+}
+@media (hover: hover) {
+  [data-theme='terminal'][data-theme] [data-part='card-choice']:hover:not(:disabled)::before,
+  [data-theme='terminal'][data-theme] [data-part='card-choice']:hover:not(:disabled)::after {
+    color: #ffffff;
+  }
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice']:is(:active, :focus-visible):not(:disabled)::before,
+[data-theme='terminal'][data-theme] [data-part='card-choice']:is(:active, :focus-visible):not(:disabled)::after {
+  color: #ffffff;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: #ffffff00;
+  color: var(--color-text);
+  opacity: 1;
+}
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled::before,
+[data-theme='terminal'][data-theme] [data-part='card-choice'][data-chosen]:disabled::after {
+  color: var(--color-accent);
+}
+[data-theme='terminal'][data-theme] [data-part='card-title'] {
+  color: var(--color-accent);
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card'] > [data-part='card-title']::before {
+  content: '── ' / '';
+}
+[data-theme='terminal'][data-theme] [data-part='card'] > [data-part='card-title']::after {
+  content: ' ──' / '';
+}
+[data-theme='terminal'][data-theme] [data-part='card-progress'] {
+  height: 12px;
+  border: 0;
+  background: repeating-linear-gradient(90deg, var(--color-line-strong) 0 1px, #ffffff00 1px 8px);
+  -webkit-mask: repeating-linear-gradient(90deg, #000000 0 6px, #ffffff00 6px 8px);
+  mask: repeating-linear-gradient(90deg, #000000 0 6px, #ffffff00 6px 8px);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat'] {
+  flex-flow: row wrap;
+  align-items: baseline;
+  padding: 0;
+  border-radius: 0px;
+  background: none;
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-label'] {
+  white-space: nowrap;
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-label']::after {
+  content: '';
+  flex: 1;
+  margin-right: 8px;
+  border-bottom: 1px dotted var(--color-line-strong);
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-value'] {
+  font: inherit;
+}
+[data-theme='terminal'][data-theme] [data-part='card-stat-note'] {
+  flex: 0 0 100%;
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] table {
+  border-block: 1px solid var(--color-line-strong);
+  font-family: var(--font-small);
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] th,
+[data-theme='terminal'][data-theme] [data-part='card-table'] td {
+  border-bottom: 1px dashed var(--color-line-strong);
+}
+[data-theme='terminal'][data-theme] [data-part='card-table'] th {
+  color: var(--color-accent);
+  font-family: var(--font-small);
+  text-transform: uppercase;
+}
+[data-theme='terminal'][data-theme] [data-part='card-button'] {
+  border: 1px solid var(--color-text);
+  --press-rest: #ffffff00;
+  color: var(--color-text);
+  border-radius: 0px;
+  box-shadow: none;
+  font-family: var(--font-ui);
+}

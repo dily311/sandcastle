@@ -1,0 +1,33 @@
+/* 흰 배경 테마의 값은 tokens/theme.css에 바탕으로 있어요. 여기에는 흰 바탕에서 쓰는 연한 버튼 색과 본문 여백의 잎 세 장만 있어요.
+   잎이 없는 테마는 --art-margin을 none으로 둬요. */
+/* 흰 바탕에서는 회색 사이드바에서보다 한 단계 연해야 같은 정도로 보여요 */
+:is([data-theme='white'], [data-theme='swiss'], [data-theme='watercolor']) :is([data-region='main'], [data-region='composer'], [data-region='popover']) {
+  --color-selected: var(--gray-20);
+}
+[data-art='margin'] > i:nth-child(-n + 3) {
+  display: var(--art-margin);
+  width: 18px;
+  height: 18px;
+  background-color: var(--color-accent);
+  -webkit-mask: var(--icon-leaf) center / 100% 100% no-repeat;
+  mask: var(--icon-leaf) center / 100% 100% no-repeat;
+  opacity: 0.45;
+}
+[data-art='margin'] {
+  --leaf-side: calc((100% - var(--width-story)) / 4 - 4px);
+}
+[data-art='margin'] > :nth-child(1) {
+  left: var(--leaf-side);
+  top: 32%;
+  rotate: 20deg;
+}
+[data-art='margin'] > :nth-child(2) {
+  right: var(--leaf-side);
+  top: 55%;
+  rotate: -35deg;
+}
+[data-art='margin'] > :nth-child(3) {
+  left: calc(var(--leaf-side) + 12px);
+  top: 83%;
+  rotate: 60deg;
+}

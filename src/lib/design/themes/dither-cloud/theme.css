@@ -1,0 +1,333 @@
+/* 망점 구름 — 밤하늘 남색과 미색 두 톤, 모서리 없음 */
+[data-theme='dither-cloud'] {
+  --color-canvas: #f4f1d8;
+  --color-main: #f4f1d8;
+  --color-nav: #070b1c;
+  --color-panel: #e3e1cc;
+  --color-composer: #070b1c;
+  --color-popover: #f4f1d8;
+  --color-quote: #070b1c;
+
+  --color-card: #ffffff00;
+  --color-field: #f4f1d8;
+  --color-sunken: #e3e1cc;
+  --color-selected: #c3c4b0;
+
+  --color-text: #070b1c;
+  --color-text-soft: #2b3350;
+  --color-text-faint: #4c5266;
+  --color-label: #070b1c;
+  --color-on-selected: #070b1c;
+
+  --color-line: #a9ab9d;
+  --color-line-strong: #7c8088;
+  --color-focus: #2b4a6b;
+
+  --color-accent: #070b1c;
+  --color-on-accent: #f4f1d8;
+  --color-accent-text: #2b4a6b;
+  --color-accent-soft: #d3d3bf;
+  --color-tone-shift: #7c8088;
+  --color-badge: #f3ec9a;
+  --color-on-badge: #070b1c;
+  --color-switch-off: #85897f;
+  --color-knob: #f4f1d8;
+  --color-knob-on: #f4f1d8;
+
+
+
+  --color-scope-global: #070b1c;
+  --color-on-scope-global: #f4f1d8;
+  --color-scope-character: #a9c0bd;
+  --color-on-scope-character: #070b1c;
+  --color-scope-story: #f3ec9a;
+  --color-on-scope-story: #070b1c;
+
+  --color-inverse: #070b1c;
+  --color-on-inverse: #f4f1d8;
+  --color-scrim: #070b1c80;
+  --color-on-avatar: #f4f1d8;
+  --mix-character: 0%;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #8a2415;
+  --color-red-fill: #972a19;
+  --color-on-red: #f4f1d8;
+  --color-red-soft: #ecd6c2;
+  --color-red-mark: #fcbfbe;
+  --color-orange-text: #99421b;
+  --color-orange-fill: #dd805a;
+  --color-on-orange: #070b1c;
+  --color-orange-soft: #f4d0c2;
+  --color-orange-mark: #fac3ad;
+  --color-yellow-text: #775808;
+  --color-yellow-fill: #d5b36f;
+  --color-on-yellow: #070b1c;
+  --color-yellow-soft: #e7d7b8;
+  --color-yellow-mark: #e7ce9d;
+  --color-green-text: #356a2b;
+  --color-green-fill: #629857;
+  --color-on-green: #070b1c;
+  --color-green-soft: #cae1c5;
+  --color-green-mark: #b9ddb2;
+  --color-teal-text: #2c676b;
+  --color-teal-fill: #528c90;
+  --color-on-teal: #070b1c;
+  --color-teal-soft: #b7e3e5;
+  --color-teal-mark: #99dfe4;
+  --color-sky-text: #1b6488;
+  --color-sky-fill: #5ea2c9;
+  --color-on-sky: #070b1c;
+  --color-sky-soft: #bedff3;
+  --color-sky-mark: #a5d9f9;
+  --color-blue-text: #305bad;
+  --color-blue-fill: #3e6abd;
+  --color-on-blue: #f4f1d8;
+  --color-blue-soft: #c9daf8;
+  --color-blue-mark: #b9d2ff;
+  --color-purple-text: #6c48ad;
+  --color-purple-fill: #7c58bf;
+  --color-on-purple: #f4f1d8;
+  --color-purple-soft: #dcd4f4;
+  --color-purple-mark: #d5c8fa;
+  --color-pink-text: #874676;
+  --color-pink-fill: #d38bbd;
+  --color-on-pink: #070b1c;
+  --color-pink-soft: #eecee3;
+  --color-pink-mark: #f1c0e1;
+  /* 무지개 색 끝 */
+
+  --font-ui: 'IBM Plex Sans KR', sans-serif;
+  --font-story: 'IBM Plex Sans KR', sans-serif;
+  --font-title: 'Orbit', sans-serif;
+  --font-label: 'Orbit', sans-serif;
+
+  --radius-small: 0px;
+  --radius-badge: 0px;
+  --radius-control: 0px;
+  --radius-card: 0px;
+  --radius-dialog: 0px;
+  --radius-bubble: 0px;
+  --radius-app: 0px;
+  --radius-round: 0px;
+  --stroke-card: 0px;
+  --stroke-tray: 0px;
+  --inset-card: 0px;
+
+  --shadow-composer: 0 0 #00000000;
+  --shadow-popover: 0 0 0 2px #070b1c;
+
+  --art-margin: none;
+  --art-chapter-height: 392px;
+  --art-chapter-top: 40px;
+  --art-chapter-face: #070b1c;
+  --art-faces: url('./faces.webp');
+  --art-face-letter: hidden;
+  --art-image-rendering: pixelated;
+  --size-avatar-dialogue: 48px;
+
+  --weight-section: 400;
+  --text-chapter: 400 17px / 22px var(--font-title);
+  --text-title: 400 clamp(44px, 11vw, 72px) / 1.14 var(--font-title);
+}
+
+/* Orbit은 낱말 사이가 넓어서 좁혀요 */
+[data-theme='dither-cloud'] :is([data-region='chapter'] h1, [data-region='panel'] h2) {
+  word-spacing: -0.36em;
+}
+[data-theme='dither-cloud'] h1 {
+  letter-spacing: -0.07em;
+}
+
+/* 어두운 구역 */
+[data-theme='dither-cloud'] :is([data-region='nav'], [data-region='composer'], [data-region='quote'], [data-region='chapter']),
+[data-theme='dither-cloud'] [data-region='header'][data-past='false'] {
+  --color-field: #070b1c;
+  --color-text: #f4f1d8;
+  --color-text-soft: #dcdcc9;
+  --color-text-faint: #c3c7c6;
+  --color-label: #c3c7c6;
+  --color-accent-text: #f3ec9a;
+  --color-line: #4a5672;
+  --color-focus: #f3ec9a;
+}
+[data-theme='dither-cloud'] [data-region='main'] {
+  --color-card: #e3e1cc;
+  --inset-card: 12px;
+}
+[data-theme='dither-cloud'] [data-region='nav'] {
+  --color-selected: #f4f1d8;
+  --text-section: 400 var(--font-14) / var(--line-20) var(--font-ui);
+}
+[data-theme='dither-cloud'] [data-region='composer'] {
+  --color-accent: #f3ec9a;
+  --color-on-accent: #070b1c;
+}
+
+[data-theme='dither-cloud'] [data-art='nav'] > :nth-child(1) {
+  inset: auto 0 0;
+  height: 960px;
+  background-image: url('./nav.webp');
+  background-position: 0 100%;
+}
+[data-theme='dither-cloud'] [data-art='chapter'] > :nth-child(1) {
+  left: 50%;
+  bottom: 0;
+  width: max(100%, 1440px);
+  height: 336px;
+  translate: -50%;
+  background: url('./chapter.webp') center bottom / cover no-repeat;
+}
+
+/* 무지개 색, 어두운 구역 */
+[data-theme='dither-cloud'] :is([data-region='nav'], [data-region='composer'], [data-region='quote'], [data-region='chapter']) {
+  --color-accent-soft: #2b4a6b;
+  --color-red-text: #de7f80;
+  --color-red-soft: #442323;
+  --color-red-mark: #623233;
+  --color-orange-text: #d98665;
+  --color-orange-soft: #432519;
+  --color-orange-mark: #613523;
+  --color-yellow-text: #b79a5f;
+  --color-yellow-soft: #3a2b0c;
+  --color-yellow-mark: #543f0d;
+  --color-green-text: #7dae74;
+  --color-green-soft: #20341c;
+  --color-green-mark: #2d4b27;
+  --color-teal-text: #76a9ac;
+  --color-teal-soft: #023538;
+  --color-teal-mark: #024c50;
+  --color-sky-text: #6ca7c9;
+  --color-sky-soft: #103243;
+  --color-sky-mark: #134862;
+  --color-blue-text: #749deb;
+  --color-blue-soft: #202e47;
+  --color-blue-mark: #2d4268;
+  --color-purple-text: #a88be9;
+  --color-purple-soft: #302844;
+  --color-purple-mark: #463a63;
+  --color-pink-text: #c687b3;
+  --color-pink-soft: #3e2436;
+  --color-pink-mark: #5a334f;
+}
+/* 끝 */
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='dither-cloud'] :is([data-region='main'], [data-region='panel']) {
+  --color-input-card: var(--color-field);
+}
+[data-theme='dither-cloud'] [data-region='nav'] {
+  --color-input: #232939;
+}
+
+/* 이야기 카드: 두 톤 먹선과 단단한 그림자의 독립출판 지인 카드 */
+[data-theme='dither-cloud'][data-theme] [data-part='card'] {
+  padding: var(--space-12) var(--space-16);
+  border: 2px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-main);
+  box-shadow: 4px 4px 0 var(--color-text);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 2px dashed var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: 4px 4px 0 var(--color-text);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card'] [data-part='card'],
+[data-theme='dither-cloud'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  box-shadow: none;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 1.5px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--tone-ground);
+  color: var(--tone-ink);
+  font-family: var(--font-label);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress'] {
+  height: 8px;
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-choice'] {
+  border: 2px solid var(--color-text);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: 2px 2px 0 var(--color-text);
+  transition:
+    transform var(--motion-hover) var(--ease-out),
+    box-shadow var(--motion-hover) var(--ease-out);
+}
+@media (hover: hover) {
+  [data-theme='dither-cloud'][data-theme] [data-part='card-choice']:hover:not(:disabled) {
+    transform: translate(-1px, -1px);
+    box-shadow: 3px 3px 0 var(--color-text);
+  }
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-choice']:active:not(:disabled) {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--color-text);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-selected);
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
+  box-shadow: none;
+  opacity: 1;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-line-strong);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress'] {
+  height: 12px;
+  -webkit-mask: none;
+  mask: none;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: repeating-conic-gradient(var(--tone, var(--color-accent)) 0 25%, var(--color-main) 0 50%) 0 0 / 4px 4px;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: repeating-conic-gradient(var(--tone, var(--color-accent)) 0 25%, var(--color-main) 0 50%) 0 0 / 4px 4px;
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-stat'] {
+  border: 1px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-main);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-table'] table {
+  border: 1px solid var(--color-line-strong);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-table'] th,
+[data-theme='dither-cloud'][data-theme] [data-part='card-table'] td {
+  border: 1px solid var(--color-line-strong);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-table'] th {
+  background: var(--color-sunken);
+  color: var(--color-text);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-fold'] {
+  padding: 0 var(--space-10);
+  border: 1px solid var(--color-line-strong);
+}
+[data-theme='dither-cloud'][data-theme] [data-part='card-button'] {
+  border: 2px solid var(--color-text);
+  border-radius: 0px;
+  box-shadow: none;
+}

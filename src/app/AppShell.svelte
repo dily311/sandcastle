@@ -1,346 +1,334 @@
 <script lang="ts">
-	import { titlebarHidden } from "./chrome";
-	import { edgeOf, swipeOf } from "./gesture";
-	import { announcer } from "$shared/stores/announce.svelte";
-	import { shortcuts } from "./shortcuts.svelte";
-	import CommandPalette from "./CommandPalette.svelte";
-	import { checkOnStart } from "./updateCheck";
-	import { watchAutoSync } from "./autoSync.svelte";
-	import { onMount, untrack } from "svelte";
-	import { lockedPersonaToFollow } from "./personaFollow";
-	import { ConfirmHost, ImageViewerHost, installImageZoom, Toasts } from "$shared/ui";
-	import { library } from "$features/character/library.svelte";
-	import CharacterPage from "$features/character/CharacterPage.svelte";
-	import { captureGlobalErrors, logs } from "$shared/stores/log.svelte";
-	import { lastRoute, nav, saveLastRoute } from "./nav.svelte";
-	import { theme } from "./theme.svelte";
-	import Titlebar from "./Titlebar.svelte";
-	import Sidebar from "./Sidebar.svelte";
-	import DropLayer from "./DropLayer.svelte";
-	import ExportPicker from "./ExportPicker.svelte";
-	import { layout } from "./layout.svelte";
-	import SettingsPage from "$features/settings/SettingsPage.svelte";
-	import PersonaPage from "$features/persona/PersonaPage.svelte";
-	import IncomingCall from "$features/phone/IncomingCall.svelte";
-	import PhonePage from "$features/phone/PhonePage.svelte";
-	import GamePage from "$features/game/GamePage.svelte";
-	import LorebookPage from "$features/lorebook/LorebookPage.svelte";
-	import { fade, fly } from "$shared/motion"; // 움직임 줄이기를 따름 (5-C-3-3)
-	import { panel } from "./panel.svelte";
-	import { recoverInterruptedChats } from "$features/character/recovery";
-	import { plugins } from "$shared/stores/plugins.svelte";
-	import PluginOff from "./PluginOff.svelte";
-	import PluginHost from "$features/community/PluginHost.svelte";
-	import ImagesPage from "$features/images/ImagesPage.svelte";
-	import HomePage from "$features/home/HomePage.svelte";
-	import { watchTaskErrors } from "$shared/stores/taskLog";
-	import { watchNotifySound } from "./notifySound";
-	import { watchNotifyOpen } from "./notifyOpen";
-	import { watchSyncProgress } from "./syncProgress.svelte";
-	import { call, commands } from "$shared/ipc/client";
-	import { appSetting } from "$shared/stores/appSetting.svelte";
-	import { phone } from "$features/phone/phone.svelte";
-	import { _ } from "svelte-i18n";
-	import { toasts } from "$shared/stores/toast.svelte";
+	import { refuse } from "$/app/drop";
+	import { untrack, type Snippet } from "svelte";
+	import { t } from "$/i18n/index.svelte";
+	import HomePage from "$/pages/HomePage.svelte";
+	import { useApp } from "./state.svelte";
+	import { wearForStory } from "./appearance.svelte";
+	import { createDrawers } from "./drawer.svelte";
+	import LeftSidebar from "./LeftSidebar.svelte";
+	import MusicMiniPlayer from "./MusicMiniPlayer.svelte";
+	import MusicStatus from "./MusicStatus.svelte";
+	import TaskStatus from "./TaskStatus.svelte";
+	import { type Action, pressed } from "./keys.svelte";
+	import { limits, textScale } from "./layout.svelte";
+	import { themeIdOf } from "./people";
+	import RemoteBanner from "./RemoteBanner.svelte";
+	import type { Side } from "./router.svelte";
+	import TopBar from "./TopBar.svelte";
+	import YouTubeDock from "./YouTubeDock.svelte";
+	import Lazy from "./LazyPart.svelte";
+	import { lazy } from "./lazyLoad.svelte";
 
-	let ready = $state(false);
-	function setSplashMsg(key: "preparing" | "loadingTheme" | "loadingSettings" | "loadingLibrary") {
-		const el = document.getElementById("boot-splash-msg");
-		if (el) el.textContent = $_(`boot.${key}`);
-	}
-	function dismissSplash() {
-		const el = document.getElementById("boot-splash");
-		if (!el) return;
-		el.style.opacity = "0";
-		el.style.pointerEvents = "none";
-		setTimeout(() => el.remove(), 200);
-	}
+	/** Pages and what opens over them come in files of their own, fetched the first time they are shown. */
+	const parts = {
+		settings: lazy(() => import("$/pages/settings/SettingsDialog.svelte")),
+		people: lazy(() => import("$/pages/PeoplePage.svelte")),
+		library: lazy(() => import("$/pages/library/LibraryPage.svelte")),
+		phone: lazy(() => import("$/pages/PhonePage.svelte")),
+		stories: lazy(() => import("$/pages/StoriesPage.svelte")),
+		story: lazy(() => import("$/pages/story/StoryPage.svelte")),
+		right: lazy(() => import("./RightSidebar.svelte")),
+		search: lazy(() => import("./SearchDialog.svelte")),
+		newStory: lazy(() => import("./NewStoryDialog.svelte")),
+		importing: lazy(() => import("./ImportDialog.svelte")),
+		epub: lazy(() => import("./side/EpubExportDialog.svelte")),
+	};
 
-	const hideTitlebar = $derived(titlebarHidden());
-
-	// 모바일: 다른 화면으로 가면 서랍과 패널 시트를 닫고 숨긴 헤더를 복구
+	let { degraded, onDisconnect }: { degraded: boolean; onDisconnect?: () => Promise<void> | void } = $props();
+	const app = useApp();
+	const { router, layout } = app;
+	const route = $derived(router.page);
+	const story = $derived(route.page === "story" ? app.story(route.id) : undefined);
+	const readingId = $derived(story?.id);
+	const readingPersona = $derived(story?.personaId);
 	$effect(() => {
-		void nav.current;
-		layout.closeDrawer();
-		layout.chromeHidden = false;
-		panel.closeSheet();
+		const id = readingId;
+		void readingPersona;
+		if (id) untrack(() => app.recordViewed(id));
 	});
-
+	const drawers = createDrawers(
+		router,
+		() => layout.narrow,
+		side => side === "left" || story !== undefined,
+	);
 	$effect(() => {
-		const route = nav.current as { page: string; convId?: string };
-		const inChat = route.page === "character" && !!route.convId;
-		document.documentElement.toggleAttribute("data-bg-scrim", layout.desktop && !inChat);
-	});
-
-	// 페르소나를 잠근(자물쇠) 대화로 가면 전역 페르소나도 그 페르소나로 (M52-6). 대화를 옮길 때만 —
-	// 그 대화 안에서 사이드바로 고른 전역 페르소나는 되돌리지 않는다
-	let followedConv: string | null = null;
-	$effect(() => {
-		const convId = (nav.current as { convId?: string }).convId ?? null;
-		if (!library.loaded) return;
-		untrack(() => {
-			if (convId === followedConv) return;
-			followedConv = convId;
-			const id = lockedPersonaToFollow(convId ? library.conversation(convId) : undefined, library.defaultPersonaId, (p) => !!library.persona(p));
-			if (!id) return;
-			void library.setDefaultPersona(id).then(() => toasts.info($_("settings.chrome.followedPersona", { values: { name: library.persona(id)?.name ?? "" } })));
-		});
-	});
-
-	// 모바일: 화면 왼쪽 끝에서 오른쪽으로 쓸면 서랍 열기
-	/** 손가락으로 쓰는 좁은 화면 (휴대폰) — 마우스로 쓰는 좁은 데스크톱 창은 사이드바 서랍 그대로 */
-
-	// 가장자리에서 안쪽으로 쓸기 (5-C-4-1): 왼쪽 → 서랍(사이드바), 오른쪽 → 오른쪽 패널.
-	// 모바일 폰 화면은 타이틀바가 없으므로(시스템 뒤로 제스처와 겹치지 않게) 화면 어디서든 가로 스와이프로 열기·닫기 허용.
-	let swipe: { x: number; y: number; edge: "left" | "right" | "any" | "close-drawer" | "close-panel" } | null = null;
-	function isSwipeBlocked(target: EventTarget | null): boolean {
-		if (!(target instanceof Element)) return false;
-		if (target.closest("input, textarea, select, [contenteditable], dialog[open], .ctx-portal, .fs-portal")) return true;
-		for (let el: Element | null = target; el && el !== document.body; el = el.parentElement) {
-			if (el.scrollWidth > el.clientWidth + 2) {
-				const ox = getComputedStyle(el).overflowX;
-				if (ox === "auto" || ox === "scroll") return true;
-			}
-		}
-		return false;
-	}
-	function touchStart(e: TouchEvent) {
-		if (e.touches.length !== 1) {
-			swipe = null;
-			return;
-		}
-		const t = e.touches[0];
-		if (!layout.narrow) {
-			swipe = null;
-			return;
-		}
-		if (layout.drawer) {
-			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "close-drawer" };
-			return;
-		}
-		if (panel.open) {
-			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "close-panel" };
-			return;
-		}
-		if (layout.mobile && nav.current.page === "phone") {
-			swipe = isSwipeBlocked(e.target) ? null : { x: t.clientX, y: t.clientY, edge: "any" };
-			return;
-		}
-		const edge = edgeOf(t.clientX, window.innerWidth);
-		swipe = edge ? { x: t.clientX, y: t.clientY, edge } : null;
-	}
-	function touchMove(e: TouchEvent) {
-		if (!swipe || e.touches.length !== 1) return;
-		const t = e.touches[0];
-		const dir = swipeOf(swipe, { x: t.clientX, y: t.clientY });
-		if (!dir) return;
-		if ((swipe.edge === "left" || swipe.edge === "any") && dir === "right") {
-			layout.drawer = true;
-			swipe = null;
-		} else if ((swipe.edge === "right" || swipe.edge === "any") && dir === "left" && panel.tabs.length) {
-			panel.toggle();
-			swipe = null;
-		} else if (swipe.edge === "close-drawer" && dir === "left") {
-			layout.closeDrawer();
-			swipe = null;
-		} else if (swipe.edge === "close-panel" && dir === "right") {
-			panel.toggle();
-			swipe = null;
-		}
-	}
-	function touchEnd() {
-		swipe = null;
-	}
-
-	// 모든 그림은 눌러서 크게 보기 (링크·버튼 안의 그림은 제외, 이유는 imageZoom.ts)
-	onMount(() => installImageZoom());
-
-	$effect(() => {
-		const r = nav.current;
-		if (ready) saveLastRoute(r);
-	});
-
-	// 현재 포커스된 페이지(대화방·게임 플레이)를 백엔드에 알려 모바일에서 보고 있는 화면의 답변 알림을 막는다
-	let pageVisible = $state(typeof document === "undefined" ? true : document.visibilityState === "visible");
-	onMount(() => {
-		const syncVis = () => {
-			pageVisible = document.visibilityState === "visible" && (layout.mobile || document.hasFocus());
-		};
-		const onHide = () => {
-			pageVisible = false;
-		};
-		syncVis();
-		document.addEventListener("visibilitychange", syncVis);
-		window.addEventListener("focus", syncVis);
-		window.addEventListener("blur", syncVis);
-		window.addEventListener("pageshow", syncVis);
-		window.addEventListener("pagehide", onHide);
-		return () => {
-			document.removeEventListener("visibilitychange", syncVis);
-			window.removeEventListener("focus", syncVis);
-			window.removeEventListener("blur", syncVis);
-			window.removeEventListener("pageshow", syncVis);
-			window.removeEventListener("pagehide", onHide);
-		};
+		if (story) app.visit(story.id);
+		app.collection.syncStory(story?.id ?? null);
 	});
 	$effect(() => {
-		if (!__IS_TAURI__) return;
-		const r = nav.current;
-		const convId =
-			r.page === "character" && !r.edit
-				? (r.convId ?? null)
-				: r.page === "phone"
-					? (r.convId ?? null)
-					: null;
-		const gamePlay = r.page === "game" && !!r.sessionId;
-		void call(commands.setNotifyFocus(pageVisible, convId, gamePlay), { source: "notify", silent: true }).catch(() => {});
+		if (app.assistant.open && app.assistant.storyId !== story?.id) app.assistant.clear();
 	});
+	$effect(() => {
+		if (app.assistant.sending && app.assistant.activeTaskId) void app.assistant.checkTaskCompletion();
+	});
+	/** While the theme of the app is being chosen, that one is worn. */
+	const theme = $derived(story && !app.notify?.disguiseMode && router.settings?.tab !== "theme" ? themeIdOf(story) : null);
+	$effect(() => {
+		wearForStory(theme);
+		return () => wearForStory(null);
+	});
+	const shown = (side: Side) => (layout.narrow ? drawers.side === side : layout.open[side]);
+	const expanded = (side: Side) => (layout.narrow ? router.drawer === side : layout.open[side]);
+	const slide = (side: Side) => `translateX(${(drawers.position - 1) * (side === "left" ? 100 : -100)}%)`;
+	const toggle = (side: Side) => {
+		if (!layout.narrow) layout.toggle(side);
+		else if (router.drawer === side) router.closeDrawer();
+		else router.openDrawer(side);
+	};
 
-	onMount(async () => {
-		captureGlobalErrors();
-		setSplashMsg("loadingTheme");
-		await theme.init().catch((e) => logs.error("app", String(e)));
-		logs.info("app", $_("boot.started"));
-		setSplashMsg("loadingSettings");
-		await Promise.all([
-			appSetting.load().catch((e) => logs.error("app", String(e))),
-			plugins.load().catch((e) => logs.error("app", String(e))),
-		]);
-		setSplashMsg("loadingLibrary");
-		await library.load().catch((e) => logs.error("app", String(e)));
-		// 새 버전 확인: 설정을 켰을 때만 (기본 꺼짐, 1-E-2)
-		checkOnStart(appSetting.value?.checkUpdatesOnStart ?? false);
-		// 첫 화면: 홈부터 보기를 켰으면 홈, 아니면 마지막으로 보던 화면 (5-E-5). 처음 설치해 마지막 화면이 없으면 안내가 있는 홈 (M97-10)
-		if (nav.current.page === "character" && !nav.canBack) {
-			const last = appSetting.value?.home?.startOnHome ? { page: "home" as const } : (lastRoute() ?? { page: "home" as const });
-			void nav.replace(last);
-		}
-		ready = true;
-		dismissSplash();
-		// 폰 플러그인이 켜져 있으면 선톡 등 안 읽음 배지가 사이드바에 바로 뜨도록 미리 초기화
-		if (plugins.on("phone")) {
-			void phone.init().catch((e) => logs.error("phone", String(e)));
-		}
-		// 앱 시작 시 알림 권한을 미리 확인·요청한다 (모바일 Android 13+ 포함, 1-J-5)
-		if (__IS_TAURI__) {
-			void call(commands.requestNotifyPermission(), { source: "notify", silent: true }).catch(() => {});
-		}
-		void recoverInterruptedChats();
-		watchTaskErrors();
-		watchNotifySound();
-		watchNotifyOpen();
-		watchSyncProgress();
-		// 자동 동기화: 동기화 플러그인·자동 동기화·폴더가 모두 있을 때만 타이머 (기본 꺼짐)
-		watchAutoSync();
-	});
+	function drag(side: Side, start: PointerEvent) {
+		const handle = start.currentTarget as HTMLElement;
+		const from = layout.width[side];
+		const scale = textScale();
+		handle.setPointerCapture(start.pointerId);
+		const move = (e: PointerEvent) => layout.resize(side, from + ((e.clientX - start.clientX) / scale) * (side === "left" ? 1 : -1));
+		const stop = () => handle.removeEventListener("pointermove", move);
+		handle.addEventListener("pointermove", move);
+		handle.addEventListener("lostpointercapture", stop, { once: true });
+	}
+	function nudge(side: Side, e: KeyboardEvent) {
+		const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
+		if (!step) return;
+		e.preventDefault();
+		layout.resize(side, layout.width[side] + (side === "left" ? step : -step));
+	}
+	/** What the keys do. The settings and other windows over the page are left as they are. */
+	const over = () => document.querySelector("dialog[open]") !== null;
+	const run: Record<Action, () => void> = {
+		search: () => app.search(story?.id),
+		newStory: () => over() || app.newStory(),
+		settings: () => router.settings || router.go({ page: "settings", tab: layout.narrow ? undefined : router.lastSettings }),
+		home: () => over() || router.go({ page: "home" }),
+		back: () => history.back(),
+		forward: () => history.forward(),
+		left: () => over() || toggle("left"),
+		right: () => over() || (story && toggle("right")),
+		play: () => app.music.toggleManual(),
+		previousTrack: () => void app.music.previousManual(),
+		nextTrack: () => void app.music.nextManual(),
+	};
+	const focusInside = (drawer: HTMLElement) => {
+		// Not while a finger is still pulling it out.
+		if (!layout.narrow || !router.drawer) return;
+		const before = document.activeElement as HTMLElement | null;
+		drawer.focus();
+		return () => before?.focus({ preventScroll: true });
+	};
 </script>
 
 <svelte:window
-	ontouchstart={touchStart}
-	ontouchmove={touchMove}
-	ontouchend={touchEnd}
-	ontouchcancel={touchEnd}
-	onkeydown={(e) => {
-		if (e.key === "Escape" && layout.drawer) return layout.closeDrawer();
-		// 단축키는 동작 목록 하나로 (5-C-1): 설정 > 단축키에서 바꿀 수 있고 명령 팔레트도 같은 목록
-		shortcuts.handle(e);
-	}}
-	onmouseup={(e) => {
-		if (e.button === 3) nav.back();
-		if (e.button === 4) nav.forward();
+	ondragover={refuse}
+	ondrop={refuse}
+	onkeydown={e => {
+		if (e.key === "Escape" && router.drawer) router.closeDrawer();
+		const now = pressed(e);
+		const action = now && !e.defaultPrevented && app.keys.at(now);
+		if (!action) return;
+		e.preventDefault();
+		run[action]();
 	}}
 />
 
-<div class="app sc-app" data-page={nav.current.page} class:desktop={!layout.mobile} class:mobile={layout.mobile}>
-	{#if !hideTitlebar}<Titlebar />{/if}
-	<CommandPalette />
-	<!-- 화면 읽기 알림 (5-C-3-5): 응답이 끝나면 한 번 -->
-	<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcer.text}</div>
-	{#if ready}
-		{@const r = nav.current}
-		<div class="body" in:fade={{ duration: 160 }}>
-			{#if layout.narrow}
-				{#if layout.drawer}
-					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions (Esc·뒤로로도 닫힘) -->
-					<div class="scrim" transition:fade={{ duration: 150 }} onclick={() => layout.closeDrawer()}></div>
-					<div class="drawer" transition:fly={{ x: -300, duration: 200 }}><Sidebar /></div>
-				{/if}
-			{:else if layout.sidebar}
-				<Sidebar />
-			{/if}
-			<main class="content sc-main">
-				{#if r.page === "home"}
-					<HomePage />
-				{:else if r.page === "character"}
-					<CharacterPage charId={r.charId} convId={r.convId} edit={r.edit} msgId={r.msgId} />
-				{:else if r.page === "game"}
-					{#if plugins.on("game")}<GamePage gameId={r.gameId} sessionId={r.sessionId} edit={r.edit} />{:else}<PluginOff id="game" name={$_("settings.tabs.game")} />{/if}
-				{:else if r.page === "phone"}
-					{#if plugins.on("phone")}<PhonePage app={r.app} convId={r.convId} />{:else}<PluginOff id="phone" name={$_("settings.tabs.phone")} />{/if}
-				{:else if r.page === "images"}
-					<ImagesPage />
-				{:else if r.page === "lorebook"}
-					<LorebookPage bookId={r.bookId} />
-				{:else if r.page === "persona"}
-					<PersonaPage personaId={r.personaId} />
-				{:else if r.page === "settings"}
-					<SettingsPage tab={r.tab} edit={r.edit} />
-				{/if}
-			</main>
-		</div>
+{#snippet column(side: Side, content: Snippet)}
+	{#if layout.narrow}
+		<button class="overlay" type="button" tabindex="-1" aria-label={t("side.close")} style:opacity={drawers.position} onclick={() => router.closeDrawer()}></button>
 	{/if}
+	<div class="column {side}" class:drawer={layout.narrow} tabindex="-1" style:width={layout.narrow ? null : `${layout.width[side] / 16}rem`} style:transform={layout.narrow ? slide(side) : null} {@attach focusInside}>
+		{@render content()}
+		{#if !layout.narrow}
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+			<div
+				class="grip"
+				role="separator"
+				tabindex="0"
+				aria-orientation="vertical"
+				aria-label={t(side === "left" ? "side.leftWidth" : "side.rightWidth")}
+				aria-valuenow={layout.width[side]}
+				aria-valuemin={limits[side].min}
+				aria-valuemax={limits[side].max}
+				onpointerdown={e => drag(side, e)}
+				onkeydown={e => nudge(side, e)}
+				ondblclick={() => layout.resize(side, limits[side].normal)}
+			></div>
+		{/if}
+	</div>
+{/snippet}
+{#if router.settings}<Lazy of={parts.settings} props={{ route: router.settings }} dialog />{/if}
+{#if app.searching !== null}<Lazy of={parts.search} props={{ storyId: app.searching || null, onclose: app.endSearch }} dialog />{/if}
+{#if app.imports.asked || app.imports.now || app.imports.report}<Lazy of={parts.importing} props={{}} dialog />{/if}
+{#if app.creating}<Lazy of={parts.newStory} props={{ onclose: app.endNewStory }} dialog />{/if}
+{#if app.collection.dialogOpen}<Lazy of={parts.epub} props={{}} dialog />{/if}
+<YouTubeDock />
+
+{#snippet left()}<LeftSidebar onclose={() => toggle("left")} />{/snippet}
+{#snippet right()}{#if story}<Lazy of={parts.right} props={{ story }} />{/if}{/snippet}
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="shell" data-region="app" ontouchstart={drawers.ontouchstart} ontouchmove={drawers.ontouchmove} ontouchend={drawers.ontouchend} ontouchcancel={drawers.ontouchcancel}>
+	{#if shown("left")}{@render column("left", left)}{/if}
+	<main inert={layout.narrow && router.drawer !== null}>
+		<TopBar {story} leftOpen={expanded("left")} rightOpen={expanded("right")} last={layout.narrow || !story || !layout.open.right} {toggle} />
+		<RemoteBanner {onDisconnect} />
+		{#if degraded}<p class="band" role="status">{t("start.degraded")}</p>{/if}
+		<div class="page" class:whole={route.page === "story" || route.page === "phone"} data-scroll data-region="main" data-face={route.page === "library" || route.page === "world" ? "grouped" : undefined}>
+			{#if route.page === "story"}
+				<Lazy of={parts.story} props={{ story }} />
+			{:else if route.page === "stories"}
+				<Lazy of={parts.stories} props={{}} />
+			{:else if route.page === "characters" || route.page === "personas"}
+				<Lazy of={parts.people} props={{ page: route.page, id: route.id, edit: route.edit }} />
+			{:else if route.page === "library" || route.page === "world"}
+				{#key route.page}<Lazy of={parts.library} props={{ page: route.page, id: route.id }} />{/key}
+			{:else if route.page === "phone"}
+				<Lazy of={parts.phone} props={{}} />
+			{:else}
+				<HomePage />
+			{/if}
+		</div>
+		{#if !layout.narrow}
+			{#if !story || !layout.open.right}<MusicStatus clear={route.page === "story"} />{/if}
+		{:else if route.page !== "story" && !app.notify?.disguiseMode && (app.music.manualCurrent !== null || app.music.manualQueue.length > 0 || app.music.manualStatusKind !== "idle")}
+			<div class="music-bar"><MusicMiniPlayer /></div>
+		{/if}
+		<TaskStatus />
+	</main>
+	{#if story && shown("right")}{@render column("right", right)}{/if}
 </div>
-{#if ready && plugins.on("phone")}<IncomingCall />{/if}
-<DropLayer />
-<ExportPicker />
-<Toasts narrow={layout.narrow} />
-<ConfirmHost />
-<ImageViewerHost />
-<PluginHost enabled={plugins.on("community")} />
 
 <style>
-	.app {
+	.shell {
+		position: relative;
 		display: flex;
-		flex-direction: column;
-		height: 100vh;
-		height: 100dvh;
+		height: calc(100% - var(--keyboard));
 		overflow: hidden;
 	}
-	/* 휴대폰: 노치·홈 막대 피하기 */
-	.app.mobile {
-		padding: var(--safe-top) env(safe-area-inset-right) var(--safe-bottom) env(safe-area-inset-left);
+	main {
+		position: relative;
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-width: 0;
+		background-color: var(--color-main);
 	}
-	.scrim {
-		position: fixed;
-		inset: 0;
-		z-index: var(--z-app-drawer);
-		background: rgb(0 0 0 / 0.4);
+	.page {
+		position: relative;
+		z-index: var(--layer-art);
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		min-height: 0;
+		padding-right: var(--safe-right);
+		padding-bottom: var(--safe-bottom);
+		padding-left: var(--safe-left);
+		overflow-y: auto;
+		/* What is on the page does not move when it grows longer than the window. */
+		scrollbar-gutter: stable;
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-line-strong) transparent;
+	}
+	/* These scroll by themselves inside, and take all of the width. */
+	.whole {
+		overflow: hidden;
+		scrollbar-gutter: auto;
+	}
+	/* The home screen of the phone reaches the top of the window, behind the buttons. */
+	main:has(:global([data-cover])) > :global(header) {
+		position: absolute;
+		inset: 0 0 auto;
+		pointer-events: none;
+	}
+	main:has(:global([data-cover])) > :global(header > button) {
+		pointer-events: auto;
+	}
+	/* The end of the page can be scrolled out from under the name of the song. */
+	.page:not(.whole):has(~ :global(.status)) {
+		padding-bottom: calc(var(--height-control-small) + var(--space-12));
+	}
+	/* A running task reserves a compact row; the desktop player stays above it. */
+	main:has(> :global(.task-bar)) {
+		--task-status-height: calc(var(--height-control-small) + var(--safe-bottom) + var(--stroke-thin));
+	}
+	main:has(> :global(.task-bar)) > .music-bar {
+		padding-bottom: var(--space-12);
+	}
+	.music-bar {
+		position: relative;
+		z-index: var(--layer-content);
+		flex-shrink: 0;
+		padding: 0 var(--safe-right) calc(var(--space-12) + var(--safe-bottom)) var(--safe-left);
+	}
+	main:has(> .music-bar) > .page {
+		padding-bottom: 0;
+	}
+	.band {
+		padding: var(--space-8) var(--space-16);
+		background-color: var(--color-accent-soft);
+	}
+	.column {
+		position: relative;
+		flex-shrink: 0;
+	}
+	/* One line parts the sidebar from the page. */
+	.column.left {
+		border-right: var(--stroke-thin) solid var(--color-line-strong);
+	}
+	.column:focus {
+		outline: 0;
 	}
 	.drawer {
-		position: fixed;
+		position: absolute;
+		z-index: var(--layer-drawer);
 		top: 0;
 		bottom: 0;
+		width: min(100% - var(--space-48), var(--width-nav));
+	}
+	.drawer.left {
 		left: 0;
-		z-index: calc(var(--z-app-drawer) + 1);
-		display: flex;
-		width: min(84vw, 300px);
-		padding-top: var(--safe-top);
-		padding-bottom: var(--safe-bottom);
-		background: var(--bg);
-		box-shadow: var(--shadow-lg);
 	}
-	.drawer > :global(.sidebar) {
+	.drawer.right {
+		right: 0;
 		width: 100%;
-		border-right: none;
 	}
-	.body {
-		flex: 1;
-		min-height: 0;
-		display: flex;
+	.overlay {
+		position: absolute;
+		z-index: var(--layer-bar);
+		inset: 0;
+		background-color: var(--color-scrim);
 	}
-	.content {
-		flex: 1;
-		min-width: 0;
-		min-height: 0;
+	.grip {
+		position: absolute;
+		z-index: var(--layer-bar);
+		top: 0;
+		bottom: 0;
+		width: var(--space-6);
+		cursor: col-resize;
+		touch-action: none;
+	}
+	.left .grip {
+		right: 0;
+	}
+	.right .grip {
+		left: 0;
+	}
+	/* Only the line itself changes its color, as thin as before. */
+	.grip::after {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		width: var(--stroke-thin);
+		content: "";
+	}
+	.left .grip::after {
+		right: calc(-1 * var(--stroke-thin));
+	}
+	.right .grip::after {
+		left: 0;
+	}
+	.grip:focus-visible {
+		outline: 0;
+	}
+	.grip:is(:hover, :active, :focus-visible)::after {
+		background-color: var(--color-accent);
 	}
 </style>

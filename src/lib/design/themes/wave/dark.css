@@ -1,0 +1,102 @@
+/* 파도 포스터 다크 — 바뀌는 색만 */
+[data-theme='wave-dark'] {
+  color-scheme: dark;
+  --mix-off: 41%;
+  --color-canvas: #0b1116;
+  --color-main: #0b1116;
+  --color-nav: #0b1116;
+  --color-panel: #0b1116;
+  --color-composer: #0b1116;
+  --color-popover: #0b1116;
+  --color-quote: #1b242c;
+
+  --color-field: #0b1116;
+  --color-sunken: #1b242c;
+  --color-selected: #26313b;
+
+  --color-text: #e6ebf4;
+  --color-text-soft: #a1adba;
+  --color-text-faint: #a1adba;
+  --color-label: #e6ebf4;
+  --color-on-selected: #e6ebf4;
+
+  --color-line: #3d4853;
+  --color-line-strong: #8593a2;
+  --color-control-line: #8593a2;
+
+  --color-accent: #dce3ee;
+  --color-on-accent: #0b1116;
+  --color-accent-text: #e6ebf4;
+  --color-accent-soft: #26313b;
+  --color-tone-shift: #8593a2;
+  --color-badge: #dce3ee;
+  --color-on-badge: #0b1116;
+  --color-switch-off: #56636f;
+  --color-knob: #0b1116;
+  --color-knob-on: #0b1116;
+  --color-gold: #cda557;
+
+  --color-scope-global: #26313b;
+  --color-on-scope-global: #e6ebf4;
+  --color-scope-character: #26313b;
+  --color-on-scope-character: #e6ebf4;
+  --color-scope-story: #26313b;
+  --color-on-scope-story: #e6ebf4;
+
+  --color-inverse: #dce3ee;
+  --color-on-inverse: #0b1116;
+  --color-scrim: #00000099;
+  --color-on-avatar: #0b1116;
+  --shadow-popover: 0 0 0 1px #e6ebf4;
+  --art-image-filter: grayscale(1) brightness(0.63) contrast(1.75) sepia(0.22) hue-rotate(160deg);
+  --art-avatar-filter: saturate(0.35) brightness(0.85);
+  --art-photo-filter: brightness(0.88);
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #d48686;
+  --color-red-fill: #e89898;
+  --color-on-red: #0b1116;
+  --color-red-soft: #432c2b;
+  --color-red-mark: #5e3e3e;
+  --color-orange-text: #e9ae92;
+  --color-orange-fill: #e39e82;
+  --color-on-orange: #0b1116;
+  --color-orange-soft: #422d25;
+  --color-orange-mark: #5d4034;
+  --color-yellow-text: #b39b6c;
+  --color-yellow-fill: #cda557;
+  --color-on-yellow: #0b1116;
+  --color-yellow-soft: #3b311e;
+  --color-yellow-mark: #53462b;
+  --color-green-text: #84ab7c;
+  --color-green-fill: #96be8e;
+  --color-on-green: #0b1116;
+  --color-green-soft: #293726;
+  --color-green-mark: #3b4e37;
+  --color-teal-text: #8cc7d2;
+  --color-teal-fill: #91babd;
+  --color-on-teal: #0b1116;
+  --color-teal-soft: #1b383a;
+  --color-teal-mark: #274f52;
+  --color-sky-text: #76a5c2;
+  --color-sky-fill: #89b8d5;
+  --color-on-sky: #0b1116;
+  --color-sky-soft: #213642;
+  --color-sky-mark: #2c4456;
+  --color-blue-text: #7c9ede;
+  --color-blue-fill: #8eb1f2;
+  --color-on-blue: #0b1116;
+  --color-blue-soft: #293345;
+  --color-blue-mark: #3a4860;
+  --color-purple-text: #b7b9ee;
+  --color-purple-fill: #b8a2f0;
+  --color-on-purple: #0b1116;
+  --color-purple-soft: #352f43;
+  --color-purple-mark: #4a435d;
+  --color-pink-text: #bf8caf;
+  --color-pink-fill: #d39ec2;
+  --color-on-pink: #0b1116;
+  --color-pink-soft: #3f2c39;
+  --color-pink-mark: #583e50;
+  /* 무지개 색 끝 */
+  /* 색 끝 */
+}

@@ -1,0 +1,68 @@
+:root {
+	/* The system bars overlap the page on phones. */
+	--safe-top: env(safe-area-inset-top, 0px);
+	--safe-bottom: env(safe-area-inset-bottom, 0px);
+	--safe-left: env(safe-area-inset-left, 0px);
+	--safe-right: env(safe-area-inset-right, 0px);
+	/* Room for the window buttons, when the page draws them. */
+	--window-buttons: 0px;
+	/* Offered in place of the story font of a theme. */
+	--font-serif: 'Gowun Batang', 'Noto Serif KR', Batang, serif;
+}
+:root[data-frameless] {
+	--window-buttons: var(--width-window);
+}
+
+/* Sideways movement belongs to the drawers. It must be on every element, because the browser only
+   looks up to the nearest scroller. A part that scrolls sideways sets its own value. */
+:where(*) {
+	touch-action: pan-y pinch-zoom;
+}
+html,
+body,
+#app {
+	height: 100%;
+	margin: 0;
+}
+body {
+	overflow: hidden;
+	background: var(--color-canvas);
+	color: var(--color-text);
+	/* Korean wraps between words. */
+	word-break: keep-all;
+	overflow-wrap: anywhere;
+	-webkit-text-size-adjust: 100%;
+	-webkit-tap-highlight-color: transparent;
+}
+:where(button, select, [type="checkbox"], [type="radio"]) {
+	cursor: pointer;
+}
+:disabled {
+	cursor: default;
+	opacity: var(--opacity-disabled);
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Files are held over it, and it takes them. */
+[data-drop-here] {
+	outline: var(--stroke-thick) dashed var(--color-accent);
+	outline-offset: calc(-1 * var(--stroke-thick));
+}
+
+/* Bookmarked words. */
+::highlight(bookmark) {
+	background-color: var(--color-yellow-mark);
+	color: var(--color-text);
+}
+
+/* Native boxes follow the accent of the theme. */
+:where([type="checkbox"], [type="radio"]) {
+	accent-color: var(--color-accent);
+}

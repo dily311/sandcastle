@@ -1,0 +1,394 @@
+/* 픽셀 던전 — 초록 두 톤, 3px 테두리 */
+[data-theme='pixel-dungeon'] {
+  --mix-off: 46%;
+  --color-canvas: #1d2722;
+  --color-main: #1d2722;
+  --color-nav: #1d2722;
+  --color-panel: #1d2722;
+  --color-composer: #1d2722;
+  --color-popover: #1d2722;
+  --color-quote: #e1e5bb;
+
+  --color-card: #ffffff00;
+  --color-field: #1d2722;
+  --color-sunken: #34423a;
+  --color-selected: #abb36e;
+
+  --color-text: #e1e5bb;
+  --color-text-soft: #ced39e;
+  --color-text-faint: #abb36e;
+  --color-label: #e1e5bb;
+  --color-on-selected: #1d2722;
+
+  --color-line: #5a6b54;
+  --color-line-strong: #87946a;
+  --color-focus: #e1e5bb;
+
+  --color-accent: #abb36e;
+  --color-on-accent: #1d2722;
+  --color-accent-text: #abb36e;
+  --color-accent-soft: #34423a;
+  --color-tone-shift: #1d2722;
+  --color-badge: #abb36e;
+  --color-on-badge: #1d2722;
+  --color-switch-off: #5a6b54;
+  --color-knob: #c6cb95;
+  --color-knob-on: #1d2722;
+
+  --color-danger: #e1e5bb;
+  --color-on-danger: #1d2722;
+  --color-danger-text: #f1f4d8;
+  --color-danger-soft: #4c5b47;
+
+
+  --color-scope-global: #4c5b47;
+  --color-on-scope-global: #f1f4d8;
+  --color-scope-character: #abb36e;
+  --color-on-scope-character: #1d2722;
+  --color-scope-story: #e1e5bb;
+  --color-on-scope-story: #1d2722;
+
+  --color-inverse: #e1e5bb;
+  --color-on-inverse: #1d2722;
+  --color-scrim: #0b100e99;
+  --color-on-avatar: #1d2722;
+  --mix-character: 0%;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #e49998;
+  --color-red-fill: #e59a99;
+  --color-on-red: #1d2722;
+  --color-red-soft: #4c3737;
+  --color-red-mark: #5e3e3e;
+  --color-orange-text: #de9d83;
+  --color-orange-fill: #e09f86;
+  --color-on-orange: #1d2722;
+  --color-orange-soft: #4b3831;
+  --color-orange-mark: #5d4034;
+  --color-yellow-text: #bfa97d;
+  --color-yellow-fill: #c5ae82;
+  --color-on-yellow: #1d2722;
+  --color-yellow-soft: #453c2b;
+  --color-yellow-mark: #53462b;
+  --color-green-text: #91b689;
+  --color-green-fill: #98bd91;
+  --color-on-green: #1d2722;
+  --color-green-soft: #354132;
+  --color-green-mark: #3b4e37;
+  --color-teal-text: #89b3b5;
+  --color-teal-fill: #93b9bc;
+  --color-on-teal: #1d2722;
+  --color-teal-soft: #2a4244;
+  --color-teal-mark: #274f52;
+  --color-sky-text: #86b2cc;
+  --color-sky-fill: #8cb8d3;
+  --color-on-sky: #1d2722;
+  --color-sky-soft: #2e404b;
+  --color-sky-mark: #2f4c5d;
+  --color-blue-text: #8bace8;
+  --color-blue-fill: #90b1ee;
+  --color-on-blue: #1d2722;
+  --color-blue-soft: #353d4d;
+  --color-blue-mark: #3a4860;
+  --color-purple-text: #b5a0e9;
+  --color-purple-fill: #b8a3ec;
+  --color-on-purple: #1d2722;
+  --color-purple-soft: #3f3a4b;
+  --color-purple-mark: #4a435d;
+  --color-pink-text: #ce9dbe;
+  --color-pink-fill: #d1a0c1;
+  --color-on-pink: #1d2722;
+  --color-pink-soft: #483743;
+  --color-pink-mark: #583e50;
+  /* 무지개 색 끝 */
+
+  --font-ui: 'Galmuri UI', monospace;
+  --font-small: 'Galmuri Small', monospace;
+  --font-story: 'Galmuri Story', monospace;
+  --font-title: 'Galmuri Title', monospace;
+
+  --radius-small: 0px;
+  --radius-badge: 0px;
+  --radius-control: 0px;
+  --radius-card: 4px;
+  --radius-dialog: 4px;
+  --radius-bubble: 4px;
+  --radius-app: 4px;
+  --radius-round: 0px;
+  --stroke-card: 3px;
+  --stroke-row: var(--stroke-thin);
+  --color-card-line: var(--color-line);
+  --stroke-tray: 0px;
+
+  --shadow-composer: 0 0 #00000000;
+  --shadow-popover: 0 0 #00000000;
+
+  --art-margin: none;
+  --art-chapter-height: 408px;
+  --art-chapter-top: 0px;
+  --art-faces: url('./faces.webp');
+  --art-face-letter: hidden;
+  --art-image-rendering: pixelated;
+  --size-avatar-dialogue: 48px;
+
+  --weight-section: 400;
+  --font-section: var(--font-ui);
+  --font-panel: var(--font-14); /* 도트 글꼴은 13px로 줄이면 뭉개져요 */
+  --font-panel-note: var(--font-12);
+  --font-panel-section: var(--font-14);
+  --line-panel: var(--line-20);
+  --text-chapter: 700 24px / 24px var(--font-title);
+  --text-title: 700 48px / 60px var(--font-title);
+}
+
+[data-theme='pixel-dungeon'] {
+  --frame-top: 64px;
+  --frame-height: 318px;
+  --flame-top: 150px;
+  --title-top: 36px;
+  font-synthesis: none;
+}
+[data-theme='pixel-dungeon'] [data-region='panel'] {
+  --color-sunken: #ffffff00;
+}
+[data-theme='pixel-dungeon'] [data-region='composer'] {
+  --color-line: #abb36e;
+}
+[data-theme='pixel-dungeon'] [data-region='quote'] {
+  --color-field: var(--color-quote);
+  --color-accent-soft: var(--color-quote);
+  --color-label: #1d2722;
+  --color-accent-text: #1d2722;
+  --color-text: #1d2722;
+  --color-text-soft: #1d2722;
+  --color-text-faint: #46523f;
+}
+[data-theme='pixel-dungeon'] [data-region='nav'] {
+  --stroke-card: 0px;
+  --text-section: 400 var(--font-14) / var(--line-20) var(--font-small);
+}
+
+[data-theme='pixel-dungeon'] [data-art='nav'] > :nth-child(1) {
+  inset: auto 0 0;
+  height: 264px;
+  background: url('./nav.webp') 0 100% / 540px 264px no-repeat;
+}
+/* 제목 그림은 본문 기둥 안의 액자 */
+[data-theme='pixel-dungeon'] [data-region='chapter'] > [data-art='chapter'] {
+  --art-width: min(calc(100% - var(--space-page) * 2), var(--width-story));
+  inset: var(--frame-top) auto auto calc((100% - var(--art-width)) / 2);
+  width: var(--art-width);
+  height: var(--frame-height);
+  outline: 3px solid var(--color-line);
+}
+[data-theme='pixel-dungeon'] [data-art='chapter'] > :nth-child(1) {
+  inset: 0;
+  background: url('./chapter.webp') 100% 100% / 678px 318px no-repeat;
+}
+[data-theme='pixel-dungeon'] [data-art='chapter'] > :nth-child(n + 2) {
+  right: 294px;
+  top: var(--flame-top);
+  width: 15px;
+  height: 18px;
+  background: url('./flame-1.webp') 0 0 / 100% 100%;
+  animation: dungeon-flame 0.8s steps(1) infinite;
+}
+[data-theme='pixel-dungeon'] [data-art='chapter'] > :nth-child(3),
+[data-theme='pixel-dungeon'] [data-art='chapter'] > :nth-child(5) {
+  background-image: url('./flame-2.webp');
+  animation-delay: -0.4s;
+}
+[data-theme='pixel-dungeon'] [data-art='chapter'] > :nth-child(n + 4) {
+  right: 192px;
+}
+[data-theme='pixel-dungeon'] [data-region='chapter'] > :nth-child(2) {
+  padding-top: var(--title-top);
+}
+/* 좁은 화면에서는 제목 아래로 그림을 내려요 */
+[data-size='small'] [data-theme='pixel-dungeon'],
+[data-size='medium'] [data-theme='pixel-dungeon'],
+[data-theme='pixel-dungeon']:is([data-size='small'], [data-size='medium']) {
+  --art-chapter-height: 448px;
+  --frame-top: 192px;
+  --frame-height: 236px;
+  --flame-top: 68px;
+  --title-top: 8px;
+}
+@keyframes dungeon-flame {
+  0% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 무지개 색, 종이 위 */
+[data-theme='pixel-dungeon'] [data-region='quote'] {
+  --color-red-text: #86383c;
+  --color-red-soft: #e6bbba;
+  --color-red-mark: #e1aaa9;
+  --color-orange-text: #813e21;
+  --color-orange-soft: #e5bdae;
+  --color-orange-mark: #e0ae9a;
+  --color-yellow-text: #664e18;
+  --color-yellow-soft: #d7c5a3;
+  --color-yellow-mark: #ceb88b;
+  --color-green-text: #345d2c;
+  --color-green-soft: #b6d0b1;
+  --color-green-mark: #a5c59e;
+  --color-teal-text: #2e5a5d;
+  --color-teal-soft: #a2d2d5;
+  --color-teal-mark: #88c8cc;
+  --color-sky-text: #235774;
+  --color-sky-soft: #a9cde4;
+  --color-sky-mark: #92c2df;
+  --color-blue-text: #2f5090;
+  --color-blue-soft: #b6c8e9;
+  --color-blue-mark: #a4bbe5;
+  --color-purple-text: #5d4291;
+  --color-purple-soft: #cac1e5;
+  --color-purple-mark: #beb2e0;
+  --color-pink-text: #723f64;
+  --color-pink-soft: #debbd2;
+  --color-pink-mark: #d7abc9;
+}
+/* 끝 */
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='pixel-dungeon'] :is([data-region='nav'], [data-region='panel']) {
+  --color-input: #34423a;
+  --color-input-card: #34423a;
+}
+
+/* 이야기 카드: 레트로 던전 RPG 이중 테두리 창과 양피지 문서 */
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] {
+  padding: var(--space-16);
+  border: 3px solid var(--color-line-strong);
+  border-radius: var(--radius-card);
+  background: var(--color-main);
+  box-shadow:
+    inset 0 0 0 2px var(--color-main),
+    inset 0 0 0 4px var(--color-line);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 3px solid #5a6b54;
+  border-radius: var(--radius-card);
+  background: var(--color-quote);
+  box-shadow:
+    inset 0 0 0 2px var(--color-quote),
+    inset 0 0 0 4px #87946a;
+  color: #1d2722;
+  --color-text: #1d2722;
+  --color-text-soft: #364531;
+  --color-line: #5a6b54;
+  --color-line-strong: #5a6b54;
+  --color-main: #ebefc9;
+  --color-sunken: #d2d7a9;
+  --color-accent-soft: #d2d7a9;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] [data-part='card'] {
+  padding: var(--space-12);
+  border-width: 2px;
+  box-shadow: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  padding: var(--space-12);
+  border-width: 2px;
+  box-shadow: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-badge'] {
+  padding: 2px var(--space-8);
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--tone-ground);
+  color: var(--tone-ink);
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-bar'] {
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress'] {
+  height: 10px;
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-sunken);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-sunken);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 2px dashed var(--color-line-strong);
+  background: none;
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-choice'] {
+  border: 3px solid var(--color-line);
+  border-radius: var(--radius-card);
+  --press-rest: var(--color-sunken);
+  box-shadow: none;
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-selected);
+  border-color: var(--color-line-strong);
+  opacity: 1;
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-title'] {
+  color: var(--color-text);
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  margin: calc(-1 * var(--space-12)) calc(-1 * var(--space-12)) 0;
+  padding: var(--space-4) var(--space-10);
+  background: var(--color-text);
+  color: var(--color-main);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-progress'] {
+  height: 14px;
+  border: 0;
+  -webkit-mask: repeating-linear-gradient(90deg, #000000 0 10px, #ffffff00 10px 12px);
+  mask: repeating-linear-gradient(90deg, #000000 0 10px, #ffffff00 10px 12px);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-stat'] {
+  border: 2px solid var(--color-line-strong);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-stat-label'] {
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-stat-value'] {
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-table'] table {
+  border: 2px solid var(--color-line-strong);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-table'] th,
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-table'] td {
+  border: 2px solid var(--color-line);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-table'] th {
+  background: var(--color-sunken);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-fold'] {
+  padding: 0 var(--space-10);
+  border: 2px dashed var(--color-line-strong);
+}
+[data-theme='pixel-dungeon'][data-theme] [data-part='card-button'] {
+  border: 2px solid var(--color-text);
+  border-radius: 0px;
+  box-shadow: 0 3px 0 var(--color-line-strong);
+  font-family: var(--font-ui);
+}

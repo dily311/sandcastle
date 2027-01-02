@@ -1,107 +1,111 @@
-// 앱 레이아웃 상태: 왼쪽 사이드바, 모바일(좁은 화면·터치) 여부
-// - 데스크톱: 사이드바를 접고 펴며 이 컴퓨터에 기억
+import { ORDERS, type Order } from "./music";
+import type { Side } from "./router.svelte";
 
-import { platform } from "@tauri-apps/plugin-os";
+const KEY = "sandcastle.layout";
+/** How much larger than normal a rem is. Measured, because Android's text size setting changes
+ *  what the root font size reads as, but not the length of a rem. */
+export function textScale() {
+	const probe = document.createElement("div");
+	probe.style.cssText = "position: absolute; visibility: hidden; width: 100rem";
+	document.body.append(probe);
+	const width = probe.offsetWidth;
+	probe.remove();
+	return width ? width / 1600 : 1;
+}
+/** Widths are pixels at the normal text size. */
+export const limits = { left: { min: 200, max: 420, normal: 244 }, right: { min: 280, max: 560, normal: 340 } };
 
-// - 모바일(폭 900px 이하: 휴대폰·좁은 창 — 대화 목록·패널을 겹쳐 열 자리만 있음): 사이드바는 위에 겹쳐 열리는 서랍, 기본은 닫힘
-const KEY = "sc.sidebar";
-const WIDTH_KEY = "sc.sidebar.width";
-export const SIDEBAR_MIN = 180;
-export const SIDEBAR_MAX = 480;
-const SIDEBAR_DEFAULT = 220;
-export const MOBILE_QUERY = "(max-width: 900px)";
-/** 휴대폰을 가로로 돌린 화면: 폭은 900px를 넘어도(예: 915×412) 높이가 낮아 패널을 나란히 둘 자리가 없음 */
-const PHONE_LANDSCAPE_QUERY = "(max-height: 600px)";
-const PLATFORM = platform();
+interface Saved {
+	open: Record<Side, boolean>;
+	width: Record<Side, number>;
+	/** Panels of the right column, in the order the person gave them. */
+	tabs: string[];
+	/** Where the person put the small video of YouTube. Null leaves it at its corner. */
+	dock: Spot | null;
+	/** Whether the list of the music player is open, and how it is arranged. */
+	player: { listed: boolean; order: Order; pinned?: boolean };
+}
+export interface Spot {
+	x: number;
+	y: number;
+}
 
-function load() {
+/** Column sizes belong to this window, so they are not synced settings. */
+export function createLayout() {
+	let saved: Partial<Saved> = {};
 	try {
-		return localStorage.getItem(KEY) !== "0";
+		saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
 	} catch {
-		return true;
+		localStorage.removeItem(KEY);
 	}
-}
-function loadWidth() {
-	try {
-		const n = Number(localStorage.getItem(WIDTH_KEY));
-		return Number.isFinite(n) && n >= SIDEBAR_MIN && n <= SIDEBAR_MAX ? n : SIDEBAR_DEFAULT;
-	} catch {
-		return SIDEBAR_DEFAULT;
-	}
-}
-function media(q: string) {
-	return typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia(q) : null;
-}
-
-class Layout {
-	private pinned = $state(load());
-	/** 데스크톱 사이드바 너비 (끌어서 바꿈, 이 컴퓨터에 기억) */
-	sidebarWidth = $state(loadWidth());
-	/** 모바일 서랍 열림 */
-	drawer = $state(false);
-	/** 모바일 스크롤 시 상단 헤더·하단 입력창 자동 숨김 */
-	chromeHidden = $state(false);
-	/** 휴대폰만 적용 */
-	mobile = $state(PLATFORM === "android" || PLATFORM === "ios");
-	/** 폭이 좁은 창인가 (창 크기만 봄) */
-	private narrowWidth = $state(media(MOBILE_QUERY)?.matches ?? false);
-	/** 높이가 낮은 창인가 (휴대폰 가로) */
-	private shortHeight = $state(media(PHONE_LANDSCAPE_QUERY)?.matches ?? false);
-	/** 마우스 대신 손가락 (hover가 없음) */
-	/** 데스크톱 앱인가 (창 크기와 무관). 좁은 창이라 모바일 레이아웃이어도 창 버튼은 데스크톱이면 보여야 한다 */
-	readonly desktop = typeof navigator === "undefined" || !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-	touch = $state(media("(hover: none)")?.matches ?? false);
-
-	constructor() {
-		media(MOBILE_QUERY)?.addEventListener("change", (e) => {
-			this.narrowWidth = e.matches;
-			this.drawer = false;
-		});
-		media(PHONE_LANDSCAPE_QUERY)?.addEventListener("change", (e) => {
-			this.shortHeight = e.matches;
-			this.drawer = false;
-		});
-		media("(hover: none)")?.addEventListener("change", (e) => (this.touch = e.matches));
-	}
-
-	/**
-	 * 좁은 배치(사이드바는 서랍, 오른쪽 패널은 화면을 덮는 시트)를 쓸지.
-	 * 데스크톱은 창 폭으로만, 휴대폰(mobile)은 가로로 돌려 폭이 넓어져도 높이가 낮으면 계속 좁은 배치.
-	 * 태블릿처럼 가로로도 높이가 넉넉한 화면은 데스크톱 배치
-	 */
-	get narrow() {
-		return this.narrowWidth || (this.mobile && this.shortHeight);
-	}
-
-	/** 사이드바가 보이는지 (모바일이면 서랍) */
-	get sidebar() {
-		return this.narrow ? this.drawer : this.pinned;
-	}
-	toggleSidebar() {
-		if (this.narrow) {
-			this.drawer = !this.drawer;
-			return;
+	const clamp = (side: Side, value: unknown) => {
+		const { min, max, normal } = limits[side];
+		return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : normal;
+	};
+	const open = $state({ left: saved.open?.left ?? true, right: saved.open?.right ?? true });
+	const width = $state({ left: clamp("left", saved.width?.left), right: clamp("right", saved.width?.right) });
+	let tabs = $state.raw<string[]>(Array.isArray(saved.tabs) ? saved.tabs : []);
+	const put = saved.dock;
+	let dock = $state.raw<Spot | null>(put && Number.isFinite(put.x) && Number.isFinite(put.y) ? { x: put.x, y: put.y } : null);
+	const player = $state({ listed: saved.player?.listed === true, order: ORDERS.find(one => one === saved.player?.order) ?? "none", ...(saved.player?.pinned === true ? { pinned: true } : {}) });
+	const query = window.matchMedia("(max-width: 900px)");
+	let narrow = $state(query.matches);
+	const onchange = () => (narrow = query.matches);
+	query.addEventListener("change", onchange);
+	const viewport = window.visualViewport;
+	/** On Android the keyboard covers the page instead of making it smaller. */
+	const fit = () => {
+		const covered = Math.round(window.innerHeight - viewport!.height * viewport!.scale);
+		const { style } = document.documentElement;
+		if (covered > 60) {
+			style.setProperty("--keyboard", `${covered}px`);
+			style.setProperty("--safe-bottom", "0px");
+			window.scrollTo(0, 0);
+		} else {
+			style.removeProperty("--keyboard");
+			style.removeProperty("--safe-bottom");
 		}
-		this.pinned = !this.pinned;
-		try {
-			localStorage.setItem(KEY, this.pinned ? "1" : "0");
-		} catch {
-			/* 저장 못 해도 동작 */
-		}
-	}
-	/** 사이드바 너비. save가 true면(끌기를 놓을 때) 기억한다 */
-	setSidebarWidth(w: number, save = false) {
-		this.sidebarWidth = Math.round(Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, w)));
-		if (!save) return;
-		try {
-			localStorage.setItem(WIDTH_KEY, String(this.sidebarWidth));
-		} catch {
-			/* 저장 못 해도 동작 */
-		}
-	}
-	closeDrawer() {
-		this.drawer = false;
-	}
-}
+	};
+	viewport?.addEventListener("resize", fit);
+	const save = () => localStorage.setItem(KEY, JSON.stringify({ open, width, tabs, dock, player }));
 
-export const layout = new Layout();
+	return {
+		open,
+		width,
+		get narrow() {
+			return narrow;
+		},
+		player,
+		setPlayer(to: Partial<Saved["player"]>) {
+			Object.assign(player, to);
+			save();
+		},
+		get dock() {
+			return dock;
+		},
+		moveDock(to: Spot | null) {
+			dock = to;
+			save();
+		},
+		get tabs() {
+			return tabs;
+		},
+		sortTabs(next: string[]) {
+			tabs = next;
+			save();
+		},
+		toggle(side: Side) {
+			open[side] = !open[side];
+			save();
+		},
+		resize(side: Side, value: number) {
+			width[side] = clamp(side, value);
+			save();
+		},
+		destroy() {
+			query.removeEventListener("change", onchange);
+			viewport?.removeEventListener("resize", fit);
+		},
+	};
+}
+export type Layout = ReturnType<typeof createLayout>;

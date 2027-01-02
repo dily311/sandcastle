@@ -1,0 +1,98 @@
+/* 1층. 재료 — 날것의 값은 이 파일에만 적어요.
+   Fluent 2의 global token에 해당해요. 4px 격자를 따르고, 2·6·10은 아이콘과 글자를 맞출 때 써요.
+   컴포넌트는 --space-*만 여기서 바로 쓰고, 나머지는 2층(fixed.css, theme.css)의 이름으로 써요. */
+:root {
+  /* 간격 */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+
+  /* 회색 */
+  --gray-0: #ffffff;
+  --gray-10: #f4f4f5;
+  --gray-20: #ececee;
+  --gray-30: #e4e4e7;
+  --gray-40: #d4d4d8;
+  --gray-60: #60606a;
+  --gray-70: #52525b;
+  --gray-90: #27272a;
+
+  /* 무지개 색: 10 연한 배경, 30 형광펜, 50 채움, 70 글자 */
+  --red-10: #fde8ec;
+  --red-30: #ffd3d2;
+  --red-50: #d20f39;
+  --red-70: #b80d32;
+  --orange-10: #feece5;
+  --orange-30: #fed5c5;
+  --orange-50: #fe640b;
+  --orange-70: #b94602;
+  --yellow-10: #f9efdb;
+  --yellow-30: #f7dca7;
+  --yellow-50: #e6ae1f;
+  --yellow-70: #8a6604;
+  --green-10: #e7f5e4;
+  --green-30: #c6edbe;
+  --green-50: #43a32e;
+  --green-70: #207d00;
+  --teal-10: #dcf6f8;
+  --teal-30: #a3eff4;
+  --teal-50: #2a9da4;
+  --teal-70: #02787e;
+  --sky-10: #e0f4fc;
+  --sky-30: #bfe6fe;
+  --sky-50: #04a5e5;
+  --sky-70: #076b96;
+  --blue-10: #e9f1fe;
+  --blue-30: #d0e0fe;
+  --blue-50: #1e66f5;
+  --blue-70: #0b55e3;
+  --purple-10: #f1edff;
+  --purple-30: #e3d9fe;
+  --purple-50: #8839ef;
+  --purple-70: #7a22dd;
+  --pink-10: #fee9f7;
+  --pink-30: #fecfef;
+  --pink-50: #ea76cb;
+  --pink-70: #ae3e93;
+
+  /* 글자 크기 / 줄 높이 */
+  --font-11: 11px;
+  --font-12: 12px;
+  --font-13: 13px;
+  --font-14: 14px;
+  --font-16: 16px;
+  --font-18: 18px;
+  --font-28: 28px;
+  --font-40: 40px;
+  --font-80: 80px;
+  --line-16: 16px;
+  --line-18: 18px;
+  --line-20: 20px;
+  --line-22: 22px;
+  --line-26: 26px;
+  --line-30: 30px;
+  --line-38: 38px;
+  --line-48: 48px;
+
+  /* 글자 굵기 */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 700;
+
+  /* 모서리 */
+  --corner-4: 4px;
+  --corner-8: 8px;
+  --corner-12: 12px;
+  --corner-16: 16px;
+  --corner-round: 999px;
+}

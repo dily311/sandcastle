@@ -1,0 +1,6 @@
+/* 모든 테마가 함께 쓰는 값이에요. 테마의 시트는 themes/load.ts가 index.css의 순서대로 이 뒤에 놓아요. */
+@import './global.css';
+@import './fixed.css';
+@import './theme.css';
+@import './icons.css';
+@import './base.css';

@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "description": "Golden contract fixtures for Phase 0 v1 IPC (shared by FE contract mocks and BE serialization checks)",
+  "healthStates": {
+    "ready": {
+      "lifecycleState": { "phase": "ready" },
+      "pid": 10001,
+      "appVersion": "3.0.0-alpha.0",
+      "buildProfile": "debug",
+      "databaseId": "db-0001",
+      "sessionId": "sess-0001",
+      "previousSessionUnclean": false,
+      "sqliteVersion": "3.49.1",
+      "pragmasVerified": true,
+      "webviewVersion": "130.0.0.0",
+      "webviewProcessFailures": 0,
+      "activeWorkers": 1,
+      "pendingCount": 0,
+      "availablePermits": 3,
+      "leakedWorkers": 0,
+      "frontendMountCount": 1,
+      "lastHeartbeatMs": "1766188800000"
+    },
+    "initializationFailed": {
+      "lifecycleState": {
+        "phase": "initializationFailed",
+        "code": "DB_OPEN_FAILED",
+        "message": "Read-only database directory"
+      },
+      "pid": 10002,
+      "appVersion": "3.0.0-alpha.0",
+      "buildProfile": "release",
+      "databaseId": null,
+      "sessionId": null,
+      "previousSessionUnclean": true,
+      "sqliteVersion": null,
+      "pragmasVerified": false,
+      "webviewVersion": null,
+      "webviewProcessFailures": 0,
+      "activeWorkers": 0,
+      "pendingCount": 0,
+      "availablePermits": 0,
+      "leakedWorkers": 0,
+      "frontendMountCount": 1,
+      "lastHeartbeatMs": "0"
+    },
+    "degraded": {
+      "lifecycleState": {
+        "phase": "degraded",
+        "reason": "DB_ACTOR_LOST"
+      },
+      "pid": 10003,
+      "appVersion": "3.0.0-alpha.0",
+      "buildProfile": "release",
+      "databaseId": "db-0001",
+      "sessionId": "sess-0003",
+      "previousSessionUnclean": false,
+      "sqliteVersion": "3.49.1",
+      "pragmasVerified": true,
+      "webviewVersion": "130.0.0.0",
+      "webviewProcessFailures": 1,
+      "activeWorkers": 0,
+      "pendingCount": 0,
+      "availablePermits": 3,
+      "leakedWorkers": 1,
+      "frontendMountCount": 2,
+      "lastHeartbeatMs": "1766188805000"
+    }
+  },
+  "snapshot": {
+    "schemaVersion": 1,
+    "databaseId": "db-0001",
+    "sessionId": "sess-0001",
+    "revision": "12",
+    "tasks": [
+      {
+        "id": "task-completed-empty",
+        "requestId": "req-empty-result",
+        "taskType": "fake",
+        "scopeKey": "",
+        "specVersion": 1,
+        "status": "completed",
+        "version": "3",
+        "activeAttemptId": null,
+        "hasUnresolvedEffect": false,
+        "resultText": "",
+        "error": null,
+        "attempts": [
+          {
+            "id": "att-1",
+            "taskId": "task-completed-empty",
+            "attemptNo": 1,
+            "status": "completed",
+            "dispatchState": "confirmed",
+            "checkpointSeq": "0",
+            "checkpointText": null,
+            "startedAtMs": "1766188700000",
+            "finishedAtMs": "1766188700100",
+            "error": null
+          }
+        ],
+        "createdAtMs": "1766188700000",
+        "updatedAtMs": "1766188700100"
+      },
+      {
+        "id": "task-interrupted-risky",
+        "requestId": "req-risky-1",
+        "taskType": "fake",
+        "scopeKey": "soak",
+        "specVersion": 1,
+        "status": "interrupted",
+        "version": "4",
+        "activeAttemptId": null,
+        "hasUnresolvedEffect": true,
+        "resultText": null,
+        "error": null,
+        "attempts": [
+          {
+            "id": "att-2",
+            "taskId": "task-interrupted-risky",
+            "attemptNo": 1,
+            "status": "interrupted",
+            "dispatchState": "may_have_dispatched",
+            "checkpointSeq": "2",
+            "checkpointText": "partial stream",
+            "startedAtMs": "1766188750000",
+            "finishedAtMs": "1766188760000",
+            "error": null
+          }
+        ],
+        "createdAtMs": "1766188750000",
+        "updatedAtMs": "1766188760000"
+      },
+      {
+        "id": "task-running-1",
+        "requestId": "req-run-1",
+        "taskType": "fake",
+        "scopeKey": "harness",
+        "specVersion": 1,
+        "status": "running",
+        "version": "2",
+        "activeAttemptId": "att-3",
+        "hasUnresolvedEffect": false,
+        "resultText": null,
+        "error": null,
+        "attempts": [
+          {
+            "id": "att-3",
+            "taskId": "task-running-1",
+            "attemptNo": 1,
+            "status": "running",
+            "dispatchState": "not_dispatched",
+            "checkpointSeq": "1",
+            "checkpointText": "chunk-1",
+            "startedAtMs": "1766188790000",
+            "finishedAtMs": null,
+            "error": null
+          }
+        ],
+        "createdAtMs": "1766188790000",
+        "updatedAtMs": "1766188795000"
+      }
+    ],
+    "activeProgress": [
+      {
+        "taskId": "task-running-1",
+        "attemptId": "att-3",
+        "progressSeq": "3",
+        "current": 1,
+        "total": 4,
+        "cumulativeText": "chunk-1"
+      }
+    ]
+  },
+  "cancelOutcomes": {
+    "versionConflict": {
+      "outcome": "versionConflict",
+      "currentVersion": "5",
+      "currentStatus": "running"
+    },
+    "notFound": {
+      "outcome": "notFound"
+    }
+  },
+  "errors": {
+    "idempotencyConflict": {
+      "code": "TASK_IDEMPOTENCY_CONFLICT",
+      "message": "requestId already exists with different task input",
+      "retryable": false
+    },
+    "riskAckRequired": {
+      "code": "TASK_RISK_ACKNOWLEDGMENT_REQUIRED",
+      "message": "Task has an unresolved external dispatch; explicit risk acknowledgment is required",
+      "retryable": false
+    },
+    "engineUnavailable": {
+      "code": "TASK_ENGINE_UNAVAILABLE",
+      "message": "Task engine is unavailable",
+      "retryable": true
+    }
+  },
+  "events": [
+    {
+      "kind": "lifecycleChanged",
+      "databaseId": "db-0001",
+      "revision": "13",
+      "taskId": "task-running-1",
+      "attemptId": "att-3",
+      "status": "completed",
+      "version": "3"
+    },
+    {
+      "kind": "progressUpdated",
+      "databaseId": "db-0001",
+      "progress": {
+        "taskId": "task-running-1",
+        "attemptId": "att-3",
+        "progressSeq": "4",
+        "current": 2,
+        "total": 4,
+        "cumulativeText": "chunk-1chunk-2"
+      }
+    }
+  ]
+}

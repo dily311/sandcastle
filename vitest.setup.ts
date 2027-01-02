@@ -1,25 +1,29 @@
-// vitest.setup.ts
-import { vi } from 'vitest';
-// vitest.setup.ts 상단에 추가
-if (typeof window !== 'undefined') {
-  (window as any).__TAURI_INTERNALS__ = {};
+import "@testing-library/jest-dom/vitest";
+import { configure } from "@testing-library/svelte";
+import { vi } from "vitest";
+
+// Pages come in files of their own. The first time a test opens one, it is compiled on the spot.
+configure({ asyncUtilTimeout: 4000 });
+
+// jsdom has none of these.
+let narrow = false;
+export function setNarrow(value: boolean) {
+	narrow = value;
 }
-
-// 1. 네임스페이스 전체 및 개별 export를 모두 대응하도록 수정
-vi.mock('@tauri-apps/plugin-os', () => ({
-  platform: vi.fn(() => 'windows'),
-  default: {
-    platform: vi.fn(() => 'windows'),
-  }
-}));
-
-vi.mock('@tauri-apps/api/window', () => ({
-  getCurrentWindow: vi.fn(() => ({
-    label: 'main',
-  })),
-  default: {
-    getCurrentWindow: vi.fn(() => ({
-      label: 'main',
-    })),
-  }
-}));
+window.matchMedia = vi.fn((query: string) => ({
+	media: query,
+	// Without motion, drawers arrive at once.
+	matches: query.includes("reduced-motion") || (query.includes("max-width") && narrow),
+	addEventListener: () => {},
+	removeEventListener: () => {},
+})) as unknown as typeof window.matchMedia;
+HTMLDialogElement.prototype.showModal ??= function () {
+	this.open = true;
+};
+HTMLDialogElement.prototype.close ??= function () {
+	this.open = false;
+	this.dispatchEvent(new Event("close"));
+};
+HTMLElement.prototype.showPopover ??= function () {
+	this.style.display = "block";
+};

@@ -1,0 +1,28 @@
+[workspace]
+members = ["crates/tavern", "crates/task-core", "crates/story-core", "crates/script-core", "crates/memory-core", "crates/provider-core", "crates/sync-core", "crates/link-core", "src-tauri"]
+resolver = "2"
+
+# Exercise production Argon2id parameters on every protocol test handshake.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
+opt-level = 3
+
+# Exercise the production 50 ms script deadline even in parallel debug tests.
+[profile.test.package.boa_engine]
+opt-level = 2
+
+[profile.test.package.boa_parser]
+opt-level = 2
+
+[profile.test.package.script-core]
+opt-level = 1
+
+[profile.release]
+# Phase 0 contract: preserve unwinding and symbols so worker panic containment
+# (catch_unwind) works in packaged builds and native crash dumps are symbolizable.
+panic = "unwind"
+debug = 1
+strip = false
+opt-level = 3

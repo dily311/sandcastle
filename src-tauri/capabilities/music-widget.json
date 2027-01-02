@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "music-widget",
+  "description": "No core or global event access; only the sanitized music widget mailbox commands.",
+  "windows": [
+    "music-widget"
+  ],
+  "platforms": [
+    "windows"
+  ],
+  "permissions": []
+}

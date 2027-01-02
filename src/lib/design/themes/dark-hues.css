@@ -1,0 +1,52 @@
+/* 흰 배경, 버터, 메신저의 다크가 같이 쓰는 무지개 색 */
+[data-theme='white-dark'],
+[data-theme='butter-dark'],
+[data-theme='kakao-dark'] {
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #f09a86;
+  --color-red-fill: #fe9596;
+  --color-on-red: #141414;
+  --color-red-soft: #4a2a24;
+  --color-red-mark: #673d3d;
+  --color-orange-text: #e28763;
+  --color-orange-fill: #f99c77;
+  --color-on-orange: #141414;
+  --color-orange-soft: #453027;
+  --color-orange-mark: #663f30;
+  --color-yellow-text: #bb9b59;
+  --color-yellow-fill: #e9c764;
+  --color-on-yellow: #141414;
+  --color-yellow-soft: #3e3420;
+  --color-yellow-mark: #665319;
+  --color-green-text: #7aaf6f;
+  --color-green-fill: #92c887;
+  --color-on-green: #141414;
+  --color-green-soft: #2c3a29;
+  --color-green-mark: #2a5443;
+  --color-teal-text: #72aaad;
+  --color-teal-fill: #8ac3c7;
+  --color-on-teal: #141414;
+  --color-teal-soft: #1e3b3d;
+  --color-teal-mark: #185458;
+  --color-sky-text: #66a7cd;
+  --color-sky-fill: #7fc1e7;
+  --color-on-sky: #141414;
+  --color-sky-soft: #233845;
+  --color-sky-mark: #2b4e5e;
+  --color-blue-text: #729ff5;
+  --color-blue-fill: #90b7ff;
+  --color-on-blue: #141414;
+  --color-blue-soft: #2c3648;
+  --color-blue-mark: #384a6b;
+  --color-purple-text: #ae8df5;
+  --color-purple-fill: #c0a6fe;
+  --color-on-purple: #141414;
+  --color-purple-soft: #373245;
+  --color-purple-mark: #4d3a6c;
+  --color-pink-text: #e6a3ba;
+  --color-pink-fill: #e49dce;
+  --color-on-pink: #141414;
+  --color-pink-soft: #422e3c;
+  --color-pink-mark: #6a3a4e;
+  /* 무지개 색 끝 */
+}

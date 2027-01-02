@@ -1,0 +1,505 @@
+/* 파도 포스터 — 검은 모래 해변 사진, 붓글씨 제목과 대사, 가는 가로줄 */
+[data-theme^='wave'] {
+  --color-canvas: #eceff8;
+  --color-main: #eceff8;
+  --color-nav: #eceff8;
+  --color-panel: #eceff8;
+  --color-composer: #eceff8;
+  --color-popover: #eceff8;
+  --color-quote: #dde3ef;
+
+  --color-field: #eceff8;
+  --color-sunken: #dde3ef;
+  --color-selected: #d3dae8;
+
+  --color-text: #10171d;
+  --color-text-soft: #4c5763;
+  --color-text-faint: #4c5763;
+  --color-label: #10171d;
+  --color-on-selected: #10171d;
+
+  --color-line: #b4bdcd;
+  --color-line-strong: #6f7c8b;
+  --color-control-line: #6f7c8b;
+
+  --color-accent: #0e161c;
+  --color-on-accent: #f1f4fa;
+  --color-accent-text: #10171d;
+  --color-accent-soft: #d3dae8;
+  --color-tone-shift: #6f7c8b;
+  --color-badge: #0e161c;
+  --color-on-badge: #f1f4fa;
+  --color-switch-off: #6f7c8b;
+  --color-knob: #eceff8;
+  --color-knob-on: #eceff8;
+  --color-gold: #bf9440;
+
+  /* 무지개 색: 글자, 채움, 채움 위 글자, 연한 배경, 형광펜 */
+  --color-red-text: #9c4347;
+  --color-red-fill: #ac5255;
+  --color-on-red: #f1f4fa;
+  --color-red-soft: #f2d7d6;
+  --color-red-mark: #f4c8c7;
+  --color-orange-text: #8a4b32;
+  --color-orange-fill: #d68463;
+  --color-on-orange: #10171d;
+  --color-orange-soft: #f0d8cf;
+  --color-orange-mark: #f2cabb;
+  --color-yellow-text: #785c20;
+  --color-yellow-fill: #bf9440;
+  --color-on-yellow: #10171d;
+  --color-yellow-soft: #e7ddc8;
+  --color-yellow-mark: #e4d2b0;
+  --color-green-text: #3e6c35;
+  --color-green-fill: #67965d;
+  --color-on-green: #10171d;
+  --color-green-soft: #d4e3d1;
+  --color-green-mark: #c3ddbe;
+  --color-teal-text: #1f5f6e;
+  --color-teal-fill: #598b8e;
+  --color-on-teal: #10171d;
+  --color-teal-soft: #c8e4e6;
+  --color-teal-mark: #aedfe2;
+  --color-sky-text: #2c6787;
+  --color-sky-fill: #66a1c3;
+  --color-on-sky: #10171d;
+  --color-sky-soft: #cce2ef;
+  --color-sky-mark: #cbdaea;
+  --color-blue-text: #395ea7;
+  --color-blue-fill: #466db7;
+  --color-on-blue: #f1f4fa;
+  --color-blue-soft: #d3dff3;
+  --color-blue-mark: #c3d5f6;
+  --color-purple-text: #4a4c8c;
+  --color-purple-fill: #7c5eb9;
+  --color-on-purple: #f1f4fa;
+  --color-purple-soft: #e0daf0;
+  --color-purple-mark: #d7cef2;
+  --color-pink-text: #864c76;
+  --color-pink-fill: #ce8fbb;
+  --color-on-pink: #10171d;
+  --color-pink-soft: #ecd7e5;
+  --color-pink-mark: #ebc8e0;
+  /* 무지개 색 끝 */
+
+  --color-scope-global: #d3dae8;
+  --color-on-scope-global: #10171d;
+  --color-scope-character: #d3dae8;
+  --color-on-scope-character: #10171d;
+  --color-scope-story: #d3dae8;
+  --color-on-scope-story: #10171d;
+
+  --color-inverse: #0e161c;
+  --color-on-inverse: #f1f4fa;
+  --color-scrim: #0e161c66;
+  --color-on-avatar: #f1f4fa;
+  --shadow-popover: 0 0 0 1px #10171d;
+  --art-image-filter: grayscale(1) brightness(0.74) contrast(1.75) sepia(0.22) hue-rotate(160deg);
+  --art-avatar-filter: saturate(0.35);
+  /* 색 끝 */
+
+  /* 글꼴 */
+  --font-ui: 'PT Sans', 'Gowun Dodum', sans-serif;
+  --font-story: 'PT Sans', 'Gowun Dodum', sans-serif;
+  --font-title: 'PT Sans', 'Gowun Dodum', sans-serif;
+  --font-brush: 'Nanum Brush Script', cursive;
+  --text-dialogue: 400 32px / 38px var(--font-brush);
+  --text-title: 400 var(--brush) / 1 var(--font-brush);
+  --weight-section: 400;
+  --font-section: var(--font-ui);
+
+  --stroke-rule: 1px;
+  --size-avatar-dialogue: 46px;
+  --photo: 330px;
+  --brush: 66px;
+  --band: 48px;
+}
+:is([data-size='small'], [data-size='medium']) [data-theme^='wave'],
+[data-theme^='wave']:is([data-size='small'], [data-size='medium']) {
+  --photo: 200px;
+  --brush: 47px;
+  --band: 42px;
+  --size-avatar-dialogue: 40px;
+  --text-dialogue: 400 30px / 34px var(--font-brush);
+}
+
+[data-theme^='wave'] {
+  /* 구역은 테두리 대신 가는 줄 하나로 나눠요 */
+  & aside[data-region='nav'] {
+    box-shadow: inset -1px 0 0 var(--color-text);
+  }
+  & aside[data-region='panel'] {
+    box-shadow: inset 1px 0 0 var(--color-text);
+  }
+  & aside[data-region='nav'] div[data-part='section-head'] {
+    padding-top: 8px;
+    border-top: 1px solid var(--color-text);
+  }
+  & [data-region='composer'] {
+    border-radius: 0;
+    box-shadow:
+      inset 0 1px 0 var(--color-text),
+      inset 0 -1px 0 var(--color-text);
+  }
+
+  /* 표지: 장소와 바코드, 사진, 서명과 붓글씨 제목 */
+  & header > [data-part='chapter'] {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    grid-template-areas: 'place code' 'place number' 'place count' 'photo photo' 'sign title';
+    align-items: start;
+    padding-top: 8px;
+  }
+  & [data-part='chapter'] > [data-part='chapter-place'] {
+    grid-area: place;
+    display: flex;
+    flex-direction: column;
+    font: 400 22px / 34px 'Gowun Batang', serif;
+    letter-spacing: 0.04em;
+  }
+  & [data-part='chapter-place'] > [data-part='chapter-where'] {
+    order: 2;
+  }
+  & [data-part='chapter-place'] > i {
+    display: none;
+  }
+  & [data-part='chapter-place']::after {
+    content: '';
+    order: 3;
+    width: 84px;
+    margin-top: 12px;
+    border-top: 1px solid;
+  }
+  & [data-part='chapter-place'] [data-part='chapter-weather'] {
+    display: inline;
+  }
+  & [data-part='chapter'] > [data-part='chapter-barcode'] {
+    grid-area: code;
+    display: block;
+    width: 148px;
+    height: 30px;
+    justify-self: end;
+    margin: 4px 0 8px;
+    background-image: linear-gradient(90deg, var(--bars));
+    background-size: 82px 100%;
+  }
+  & [data-part='chapter'] > [data-part='chapter-number'],
+  & [data-part='chapter'] > [data-part='chapter-messages'] {
+    display: block;
+    text-align: right;
+    font: var(--text-body);
+  }
+  & [data-part='chapter-messages'] > b {
+    font-weight: 400;
+  }
+  & header > [data-part='chapter']::before {
+    content: '';
+    grid-area: photo;
+    height: var(--photo);
+    margin-top: 24px;
+    background: url('./photo.webp') 50% 100% / cover no-repeat;
+    filter: var(--art-photo-filter, none);
+  }
+  & [data-part='chapter'] > [data-part='chapter-signature'] {
+    grid-area: sign;
+    align-self: center;
+    display: block;
+    padding: 14px 0 0 8px;
+    font: 400 calc(var(--brush) * 0.86) / 1 'Mrs Saint Delafield', cursive;
+  }
+  & [data-part='chapter'] > [data-part='chapter-title'] {
+    grid-area: title;
+    grid-column: 1 / -1;
+    justify-self: end;
+    position: relative;
+    margin: calc(var(--brush) * 0.55) 8px calc(var(--brush) * 0.55) calc(var(--brush) * 2.1);
+    padding: 0;
+    text-align: right;
+  }
+  /* 제목 뒤로 지나가는 금색 선 */
+  & [data-part='chapter-title']::before {
+    content: '';
+    position: absolute;
+    inset: calc(var(--brush) * -0.3) -30px calc(var(--brush) * -0.36) -52px;
+    background-color: var(--color-gold);
+    -webkit-mask: var(--curve) center / 100% 100% no-repeat;
+    mask: var(--curve) center / 100% 100% no-repeat;
+  }
+  --curve: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 110' preserveAspectRatio='none' fill='none' stroke='%23000' stroke-width='1.4' stroke-linecap='round'%3E%3Cpath vector-effect='non-scaling-stroke' d='M4 98C40 62 118 58 134 78c10 14-22 24-30 8-8-18 34-30 74-14 60 24 92-2 124-32 28-26 58-38 94-34'/%3E%3C/svg%3E");
+  /* 그림을 끄면 제목이 더 커지고 줄 하나로 나눠요 */
+  &[data-picture='off'] {
+    --brush: 76px;
+  }
+  &[data-picture='off']:is([data-size='small'], [data-size='medium']),
+  :is([data-size='small'], [data-size='medium']) &[data-picture='off'] {
+    --brush: 50px;
+  }
+  &[data-picture='off'] header > [data-part='chapter']::before {
+    height: 1px;
+    background: var(--color-text);
+  }
+
+  /* 메시지: 이름, 시각, 번호가 한 줄에 놓인 띠 */
+  & div[data-part='sheet'] > [data-part='messages'] {
+    gap: 40px;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-rows: var(--band);
+    gap: 0;
+    align-items: center;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message']::before {
+    content: '';
+    grid-area: 1 / 1 / 2 / 4;
+    align-self: stretch;
+    border-block: 1px solid var(--color-text);
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'],
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-foot'] {
+    display: contents;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-name'] {
+    grid-area: 1 / 1;
+    font: 400 20px / 26px var(--font-ui);
+    letter-spacing: 0.03em;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-id'] {
+    grid-area: 1 / 3;
+    justify-self: end;
+    font: 400 20px / 26px var(--font-ui);
+    color: inherit;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-id'] > i {
+    display: none;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-foot'] > [data-part='message-time'] {
+    grid-area: 1 / 2;
+    padding: 0 8px;
+    font: var(--text-body);
+    color: var(--color-text);
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-marks'] {
+    grid-area: 1 / 3;
+    justify-self: start;
+    display: flex;
+    gap: 4px;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-part='message'] > [data-part='message-body'] {
+    grid-area: 2 / 1 / 3 / 4;
+    padding-top: 18px;
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-foot'] > [data-part='message-facts'] {
+    grid-area: 3 / 1 / 4 / 4;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 14px;
+    min-height: 32px;
+    margin-top: 6px;
+    padding-right: calc(var(--height-control) * 4);
+    font: var(--text-caption);
+    color: var(--color-text-faint);
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-actions'] {
+    grid-area: 3 / 2 / 4 / 4;
+    align-self: end;
+    justify-self: end;
+  }
+  /* 좁은 화면에서는 버튼을 다음 줄로 내려요 */
+  &:is([data-size='small'], [data-size='medium']),
+  :is([data-size='small'], [data-size='medium']) & {
+    & [data-part='chapter'] > [data-part='chapter-place'] {
+      font-size: 17px;
+      line-height: 28px;
+    }
+    & [data-part='chapter'] > [data-part='chapter-barcode'] {
+      width: 108px;
+      height: 26px;
+    }
+    &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-foot'] > [data-part='message-facts'] {
+      padding-right: 0;
+    }
+    &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) [data-part='message-head'] > [data-part='message-actions'] {
+      grid-row: 4 / 5;
+    }
+  }
+  &:not([data-messages='bubble'], [data-messages='card'], [data-messages='script']) article[data-own] {
+    &::before {
+      border-color: var(--color-accent);
+      background-color: var(--color-accent);
+    }
+    & [data-part='message-name'],
+    & [data-part='message-id'],
+    & [data-part='message-foot'] > [data-part='message-time'],
+    & [data-part='message-head'] > [data-part='message-marks'] > * {
+      color: var(--color-on-accent);
+    }
+    & [data-part='message-name'] {
+      padding-left: 14px;
+    }
+    & [data-part='message-id'] {
+      padding-right: 14px;
+    }
+  }
+  & div[data-part='dialogue'] {
+    align-items: center;
+    gap: 16px;
+  }
+  & div[data-part='dialogue'] p {
+    color: var(--character);
+  }
+
+  /* 시간이 지난 자리: 사진 띠 위의 붓글씨 */
+  & div[data-part='moment'] {
+    justify-content: center;
+    height: calc(var(--band) * 1.9);
+    padding-top: 14px;
+    font: 400 34px / 1 var(--font-brush);
+    color: var(--color-on-picture);
+    background:
+      linear-gradient(#0a11164d, #0a11164d),
+      url('./photo.webp') 50% 84% / cover no-repeat;
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+  &[data-picture='off'] div[data-part='moment'] {
+    position: relative;
+    padding: 0;
+    color: var(--color-text);
+    background: none;
+    & > span {
+      position: relative;
+    }
+    &::before {
+      content: '';
+      display: block;
+      flex: none;
+      position: absolute;
+      left: calc(50% - 190px);
+      width: 380px;
+      height: 84px;
+      background-color: var(--color-gold);
+      -webkit-mask: var(--curve) center / 100% 100% no-repeat;
+      mask: var(--curve) center / 100% 100% no-repeat;
+    }
+  }
+  & table[data-part='table'] {
+    padding: 8px 0;
+    border-block: 1px solid var(--color-text);
+  }
+  & div[data-part='choices'] > button > :first-child {
+    font: 400 20px / 20px var(--font-ui);
+  }
+}
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme^='wave'] :is([data-region='nav'], [data-region='panel']) {
+  --color-input: var(--color-sunken);
+}
+
+/* 이야기 카드: 가는 위아래 선과 금색 실선으로 나눈 해변 포스터 카드 */
+[data-theme^='wave'][data-theme] [data-part='card'] {
+  padding: var(--space-12) var(--space-16);
+  border: 0;
+  border-block: 1px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card'][data-tone='paper'] {
+  border: 0;
+  border-block: 1px solid var(--color-gold);
+  border-radius: 0px;
+  background: var(--color-sunken);
+  box-shadow: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card'] [data-part='card'] {
+  border-block-color: var(--color-line-strong);
+  background: var(--color-main);
+}
+[data-theme^='wave'][data-theme] [data-part='card'] [data-part='card'][data-tone='paper'] {
+  border-block-color: var(--color-gold);
+  background: var(--color-main);
+}
+[data-theme^='wave'][data-theme] [data-part='card-badge'] {
+  padding: 1px var(--space-8);
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  background: var(--tone-ground);
+  color: var(--tone-ink);
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress'] {
+  height: 4px;
+  border-radius: 0px;
+  background: var(--color-line);
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress']::-webkit-progress-bar {
+  background: var(--color-line);
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress']::-webkit-progress-value {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress']::-moz-progress-bar {
+  background: var(--tone, var(--color-accent));
+}
+[data-theme^='wave'][data-theme] [data-part='card-divider'] {
+  height: 0;
+  border-top: 1px solid var(--color-text);
+  background: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card-choice'] {
+  border: 1px solid var(--color-text);
+  border-radius: 0px;
+  --press-rest: var(--color-main);
+  box-shadow: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card-choice'][data-chosen]:disabled {
+  --press-rest: var(--color-selected);
+  border-color: var(--color-text);
+  opacity: 1;
+  --press-ink: var(--color-on-selected);
+  color: var(--color-on-selected);
+}
+[data-theme^='wave'][data-theme] [data-part='card-bar'] {
+  position: relative;
+  padding-bottom: 4px;
+}
+[data-theme^='wave'][data-theme] [data-part='card-bar']::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--share) * (100% - 14px));
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--color-main);
+  box-shadow: 0 0 0 3px var(--tone, var(--color-accent));
+}
+[data-theme^='wave'][data-theme] [data-part='card-progress'] {
+  height: 4px;
+  border: 0;
+  margin-block: 1px;
+}
+[data-theme^='wave'][data-theme] [data-part='card-stat'] {
+  border-radius: 0px;
+  background: none;
+  padding: var(--space-6) 0;
+}
+[data-theme^='wave'][data-theme] [data-part='card-table'] th,
+[data-theme^='wave'][data-theme] [data-part='card-table'] td {
+  border-bottom: 1px solid var(--color-line);
+}
+[data-theme^='wave'][data-theme] [data-part='card-table'] th {
+  color: var(--color-text);
+}
+[data-theme^='wave'][data-theme] [data-part='card-button'] {
+  border-radius: var(--radius-round);
+  box-shadow: none;
+}
+[data-theme^='wave'][data-theme] [data-part='card'] > [data-part='card-title'] {
+  padding-bottom: var(--space-6);
+  border-bottom: 1px solid var(--color-line);
+}

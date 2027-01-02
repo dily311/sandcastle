@@ -1,0 +1,20 @@
+[package]
+name = "script-core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0"
+
+[dependencies]
+# Android arm64 uses Top-Byte-Ignore (TBI) / tagged pointers (e.g. 0xb4...),
+# which panic at runtime under Boa's default NaN-boxed JsValueInner.
+boa_engine = { version = "0.22", default-features = false, features = ["jsvalue-enum"] }
+tavern = { path = "../tavern" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+specta = { version = "=2.0.0-rc.28", features = ["derive"], optional = true }
+thiserror = "2"
+uuid = "1"
+
+[features]
+heap-probe = []

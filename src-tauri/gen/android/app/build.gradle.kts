@@ -1,23 +1,11 @@
 import java.util.Properties
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("rust")
 }
-
-// 배포 서명 (CLAUDE.md 1-E-3, ADR-010): keystore.properties가 있을 때만 (저장소에 넣지 않음 — .gitignore).
-// 내 PC: 키 파일은 저장소 밖에 두고 이 파일에 경로를 적는다. CI: GitHub Secrets에서 만든다 (.github/workflows/release.yml)
-//   storeFile=C:/keys/sandcastle-release.jks
-//   password=...
-//   keyAlias=sandcastle
-val keystoreProperties = Properties().apply {
-    val propFile = rootProject.file("keystore.properties")
-    if (propFile.exists()) {
-        propFile.inputStream().use { load(it) }
-    }
-}
-val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
 
 val tauriProperties = Properties().apply {
     val propFile = file("tauri.properties")
@@ -26,19 +14,17 @@ val tauriProperties = Properties().apply {
     }
 }
 
-android {
-    compileSdk = 36
-    namespace = "com.dilly311.sandcastle"
-    defaultConfig {
-        manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.dilly311.sandcastle"
-        minSdk = 24
-        targetSdk = 36
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
-        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+// storeFile, password, and keyAlias. Written by the release workflow and never committed.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
     }
+}
+
+android {
     signingConfigs {
-        if (hasReleaseKey) {
+        if (keystoreProperties.containsKey("storeFile")) {
             create("release") {
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("password")
@@ -47,33 +33,77 @@ android {
             }
         }
     }
+    compileSdk = 37
+    // AGP strips release .so with the NDK's llvm-strip; pin AGP to the NDK the build actually uses.
+    listOf("NDK_HOME", "ANDROID_NDK_HOME")
+        .firstNotNullOfOrNull { providers.environmentVariable(it).orNull }
+        ?.let { File(it).name }
+        ?.takeIf { Regex("""\d+\.\d+\.\d+""").matches(it) }
+        ?.let { ndkVersion = it }
+    namespace = "com.dilly311.sandcastle.v3"
+    defaultConfig {
+        manifestPlaceholders["usesCleartextTraffic"] = "false"
+        applicationId = "com.dilly311.sandcastle.v3"
+        minSdk = 24
+        targetSdk = 37
+        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
+    }
     buildTypes {
         getByName("debug") {
+            applicationIdSuffix = ".dev"
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            packaging {                jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
-                jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86/*.so")
-                jniLibs.keepDebugSymbols.add("*/x86_64/*.so")
-            }
         }
         getByName("release") {
-            if (hasReleaseKey) signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = true
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+            // Local device qualification only. Never override configured or injected signing.
+            val hasReleaseSigning = signingConfig != null ||
+                signingConfigs.findByName("release") != null ||
+                providers.gradleProperty("android.injected.signing.store.file").isPresent ||
+                listOf(rootDir, projectDir).any { dir ->
+                    dir.listFiles().orEmpty().any { file ->
+                        file.name in setOf("key.properties", "keystore.properties") ||
+                            (file.name != "debug.keystore" && file.extension in setOf("jks", "keystore", "p12"))
+                    }
+                }
+            if (!hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("debug")
+            }
+            optimization {
+               enable = true
+            }
             proguardFiles(
-                *fileTree(".") { include("**/*.pro") }
-                    .plus(getDefaultProguardFile("proguard-android-optimize.txt"))
-                    .toList().toTypedArray()
+                *fileTree(".") {
+                  include("**/*.pro")
+                  exclude("build/**")
+                }.files.toTypedArray()
             )
         }
     }
-    kotlinOptions {
-        jvmTarget = "1.8"
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
     }
     buildFeatures {
         buildConfig = true
+    }
+}
+
+androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.jniLibs.keepDebugSymbols.add("**/*.so")
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.packaging.jniLibs.useLegacyPackaging.set(true)
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_1_8
     }
 }
 
@@ -87,11 +117,9 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
-    // 구글 드라이브 로그인 (2-D Android): Play 서비스의 권한 요청 — 앱 전용 폴더(drive.appdata)만
-    implementation("com.google.android.gms:play-services-auth:21.3.0")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
-apply(from = "tauri.build.gradle.kts")
+apply(from = file("tauri.build.gradle.kts"))

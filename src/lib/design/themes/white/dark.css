@@ -1,0 +1,62 @@
+/* 흰 배경의 다크 — 바뀌는 색만. 회색 면에 강조색은 그대로 Sky예요 */
+[data-theme='white-dark'] {
+  color-scheme: dark;
+  --mix-off: 41%;
+  --color-canvas: #171717;
+  --color-main: #1c1c1c;
+  --color-nav: #171717;
+  --color-panel: #171717;
+  --color-composer: #262626;
+  --color-popover: #262626;
+  --color-quote: #262626;
+
+  --color-card: #262626;
+  --color-field: #262626;
+  --color-sunken: #262626;
+  --color-selected: #424242;
+
+  --color-text: #f2f2ee;
+  --color-text-soft: #a9a9a3;
+  --color-text-faint: #a0a099;
+  --color-label: #a0a099;
+  --color-on-selected: #f2f2ee;
+
+  --color-line: #333333;
+  --color-line-strong: #424242;
+  --color-focus: var(--color-accent-text);
+  --color-button: #333333;
+
+  --color-accent: var(--color-sky-fill);
+  --color-on-accent: var(--color-on-sky);
+  --color-accent-text: var(--color-sky-text);
+  --color-accent-soft: var(--color-sky-soft);
+  --color-switch-off: #4a4a4a;
+  --color-knob: #1c1c1c;
+  --color-knob-on: #1c1c1c;
+
+  --color-scope-global: #3d3d3d;
+  --color-on-scope-global: #f2f2ee;
+  --color-scope-character: #3d3d3d;
+  --color-on-scope-character: #f2f2ee;
+  --color-scope-story: #3d3d3d;
+  --color-on-scope-story: #f2f2ee;
+
+  --color-inverse: #f2f2ee;
+  --color-on-inverse: #1c1c1c;
+  --color-scrim: #00000080;
+  --color-on-avatar: #1c1c1c;
+  --shadow-popover: 0 10px 34px #00000080;
+  /* 색 끝 */
+}
+[data-theme='white-dark'] [data-region='main'] {
+  --color-card: #262626;
+  --color-field: #262626;
+}
+[data-theme='white-dark'] [data-region='popover'] {
+  --color-field: #333333;
+  --color-sunken: #333333;
+}
+/* 입력칸이 놓인 면과 구분되게 */
+[data-theme='white-dark'] :is([data-region='main'], [data-region='panel']) {
+  --color-input-card: #333333;
+}

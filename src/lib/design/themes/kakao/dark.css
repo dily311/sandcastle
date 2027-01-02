@@ -1,0 +1,57 @@
+/* 메신저 다크 — 바뀌는 색만 */
+[data-theme='kakao-dark'] {
+  color-scheme: dark;
+  --mix-off: 45%;
+  --color-canvas: #101011;
+  --color-main: #242527;
+  --color-chat: #17181a;
+  --color-nav: #1b1c1e;
+  --color-panel: #1b1c1e;
+  --color-composer: #2f3033;
+  --color-popover: #2f3033;
+  --color-quote: #2f3033;
+
+  --color-card: #2f3033;
+  --color-field: #2f3033;
+  --color-sunken: #2f3033;
+  --color-selected: #414347;
+
+  --color-text: #f2f2f2;
+  --color-text-soft: #b2b4b8;
+  --color-text-faint: #b2b4b8;
+  --color-label: #b2b4b8;
+  --color-on-selected: #f2f2f2;
+
+  --color-line: #38393d;
+  --color-line-strong: #55575c;
+  --color-focus: #b2b4b8;
+  --color-button: #414347;
+
+  --color-accent-text: #f2f2f2;
+  --color-accent-soft: #4a4310;
+  --color-switch-on: #b2b4b8;
+  --color-switch-off: #55575c;
+  --color-knob: #242527;
+  --color-knob-on: #242527;
+
+  --color-scope-global: #414347;
+  --color-on-scope-global: #f2f2f2;
+  --color-scope-character: #414347;
+  --color-on-scope-character: #f2f2f2;
+  --color-scope-story: #414347;
+  --color-on-scope-story: #f2f2f2;
+
+  --color-inverse: #f2f2f2;
+  --color-on-inverse: #242527;
+  --color-scrim: #00000080;
+  --color-on-avatar: #242527;
+  --shadow-popover: 0 10px 34px #00000080;
+}
+[data-theme='kakao-dark'] :is([data-region='main'], [data-region='panel']) {
+  --color-input-card: #414347;
+}
+[data-theme='kakao-dark'] [data-region='popover'] {
+  --color-field: #414347;
+  --color-sunken: #414347;
+  --color-input-card: #414347;
+}
