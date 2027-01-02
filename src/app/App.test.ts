@@ -4,6 +4,7 @@ import { createMockTransport, fixtures } from "$/lib/ipc/mockTransport";
 import { toasts } from "$/ui/notices.svelte";
 import { setNarrow } from "../../vitest.setup";
 import { keepPlace } from "$/pages/story/places";
+import { t } from "$/i18n/index.svelte";
 import App from "./App.svelte";
 
 beforeEach(() => {
@@ -3844,6 +3845,7 @@ describe("앱 뼈대", () => {
 			await add("하나");
 			await add("두리");
 			const host = (await commands.storyListPeopleV1(false)).find(p => p.name === "하루")!;
+			await fireEvent.click(await page.findByRole("button", { name: t("people.editDone") }));
 			await fireEvent.click(await page.findByRole("button", { name: "이야기 시작" }));
 			expect(await screen.findByRole("heading", { level: 1, name: "하루" })).toBeInTheDocument();
 			const story = (await commands.storyListV1(false)).find(s => s.title === "하루")!;
@@ -3879,9 +3881,12 @@ describe("앱 뼈대", () => {
 			expect(page.queryByRole("navigation", { name: "목차" })).toBeNull();
 			await fireEvent.click(page.getByRole("button", { name: "편집" }));
 			expect(location.hash).toBe("#/characters/person-yuna/edit");
-			expect(await page.findByRole("tabpanel", { name: "편집" })).toBeInTheDocument();
+			expect(await page.findByRole("region", { name: t("card.basics") })).toBeInTheDocument();
+			expect(page.queryByRole("tab", { name: t("people.introText") })).toBeNull();
 			expect(page.getByRole("button", { name: "이미지 변경" })).toBeInTheDocument();
-			await fireEvent.click(page.getByRole("tab", { name: "대화" }));
+			await fireEvent.click(page.getByRole("button", { name: t("people.editDone") }));
+			await waitFor(() => expect(location.hash).toBe("#/characters/person-yuna"));
+			await fireEvent.click(await page.findByRole("tab", { name: "대화" }));
 			await waitFor(() => expect(location.hash).toBe("#/characters/person-yuna"));
 			expect(await page.findByRole("tabpanel", { name: "대화" })).toHaveTextContent("아직 함께한 대화가 없습니다.");
 			await fireEvent.click(page.getByRole("tab", { name: "갤러리" }));
@@ -3903,18 +3908,21 @@ describe("앱 뼈대", () => {
 			const page = within(screen.getByRole("main"));
 			const stored = async () => JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === original.id)!.metaJson).creator_notes;
 			const pencil = page.getByRole("button", { name: "소개글 편집" });
-			expect(tab.nextElementSibling).toBe(pencil);
+			expect(pencil.closest("[role=tabpanel]")).toBe(page.getByRole("tabpanel", { name: t("people.introText") }));
+			expect(tab.nextElementSibling).not.toBe(pencil);
 			await fireEvent.keyDown(tab, { key: "ArrowRight" });
 			expect(page.getByRole("tab", { name: "대화" })).toHaveAttribute("aria-selected", "true");
 			const edit = page.getByRole("button", { name: "편집" });
 			expect(edit.previousElementSibling).toContainElement(page.getByRole("button", { name: "이야기 시작" }));
-			await fireEvent.click(pencil);
+			await fireEvent.click(page.getByRole("tab", { name: t("people.introText") }));
+			await fireEvent.click(await page.findByRole("button", { name: t("people.editIntro") }));
 			const field = await page.findByRole("textbox", { name: "소개글" });
 			expect(field).toHaveValue(text);
 			await fireEvent.input(field, { target: { value: "버릴 글" } });
 			await fireEvent.click(page.getByRole("button", { name: "취소" }));
 			expect(await stored()).toBe(text);
-			await fireEvent.click(pencil);
+			await fireEvent.click(page.getByRole("tab", { name: t("people.introText") }));
+			await fireEvent.click(await page.findByRole("button", { name: t("people.editIntro") }));
 			await fireEvent.input(await page.findByRole("textbox", { name: "소개글" }), { target: { value: "" } });
 			await fireEvent.click(page.getByRole("button", { name: "저장" }));
 			await waitFor(async () => expect(await stored()).toBe(""));
@@ -3925,7 +3933,7 @@ describe("앱 뼈대", () => {
 		});
 
 		it("소개글은 HTML로 꾸미고, 스크립트는 켠 뒤에만 따로 된 칸에서 돈다", async () => {
-			const { transport, page } = await open("#/characters/person-yuna/edit");
+			const { transport, page } = await open("#/characters/person-yuna");
 			const seen = vi.spyOn(transport.commands, "htmlScriptViewV1").mockResolvedValue("http://htmlview.localhost/1");
 			const meta = async () => JSON.parse((await transport.commands.storyListPeopleV1(false)).find(p => p.id === "person-yuna")!.metaJson);
 			const write = async (text: string) => {

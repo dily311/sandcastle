@@ -25,7 +25,7 @@
 	const isCharacter = $derived(person.kind !== "persona");
 	const page = $derived(isCharacter ? ("characters" as const) : ("personas" as const));
 	const stories = $derived(app.stories.filter(s => s.personaId === person.id));
-	const titles = $derived(isCharacter ? [t("card.basics"), t("people.expressions"), t("providers.details")] : []);
+	const titles = $derived(isCharacter ? [t("card.basics"), t("card.greetings"), t("host.cast"), t("statusConfig.title"), t("people.expressions"), t("providers.details")] : []);
 	let deleting = $state(false);
 
 	async function changePicture(given?: File[]) {
@@ -36,8 +36,9 @@
 
 <Page>
 	<div class="bar">
-		<Back />
+		<Back />{#if isCharacter}<h1>{t("people.editCharacter", { name: person.name })}</h1>{/if}
 		<span>
+			{#if isCharacter}<Button onclick={() => app.router.up({ page: "characters", id: person.id })}>{t("people.editDone")}</Button>{/if}
 			<IconButton icon="heart" label={t(isFavorite(person) ? "people.unfavorite" : "people.favorite")} aria-pressed={isFavorite(person)} onclick={() => app.favor(person.id, !isFavorite(person))} />
 			<Menu icon="dots" label={t("stories.menu", { title: person.name })} items={personMenu(app, person, () => (deleting = true)).slice(1)} />
 		</span>
@@ -66,9 +67,11 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: var(--space-8);
 		margin: 0 calc(-1 * var(--bleed-icon));
 		padding-bottom: var(--space-16);
 	}
+	h1 { font: var(--text-page); overflow-wrap: anywhere; min-width: 0; }
 	.bar span {
 		display: flex;
 		gap: var(--space-4);

@@ -102,7 +102,7 @@
 </script>
 
 {#if person}
-	{#key person.id}{#if person.kind === "character"}<CharacterPage {person} {edit} />{:else}<PersonPage {person} />{/if}{/key}
+	{#key person.id}{#if person.kind === "character" && !edit}<CharacterPage {person} />{:else}<PersonPage {person} />{/if}{/key}
 {:else}
 	<Page drop={page === "characters" && drop(ACCEPT, importCards, { over: "[data-region=main]" })}>
 		<ListTools search={t(kind === "persona" ? "people.personaSearch" : "people.search")} bind:query {shape} {settings} changed={only !== ""} onpick={shown.length ? () => (picked = new SvelteSet()) : undefined} picking={picked ? picking : undefined} keepSearchWhilePicking>

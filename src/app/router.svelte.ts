@@ -23,7 +23,7 @@ export const MEMORY = "memory";
 export const partsOf = [MEMORY];
 /** The page a page was opened from. */
 export function parentOf(route: Route): Route | null {
-	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit && route.page !== "characters" ? { page: route.page, id: route.id } : { page: route.page };
+	if ((route.page === "characters" || route.page === "personas" || route.page === "library" || route.page === "world") && route.id) return route.edit ? { page: route.page, id: route.id } : { page: route.page };
 	if (route.page !== "settings" || !route.tab) return null;
 	if (route.tab === "theme" && route.item && route.item !== GALLERY) return { page: "settings", tab: "theme", item: GALLERY };
 	return route.item && !partsOf.includes(route.item) ? { page: "settings", tab: route.tab } : { page: "settings", tab: insideOf[route.tab] };

@@ -2,6 +2,7 @@
 	import type { BlobRecordV1, PersonRecordV1_Serialize as Person, StoryRecordV1_Serialize as Story } from "$/lib/bindings";
 	import { t } from "$/i18n/index.svelte";
 	import Button from "$/ui/Button.svelte";
+	import Heading from "$/ui/Heading.svelte";
 	import Dialog from "$/ui/Dialog.svelte";
 	import IconButton from "$/ui/IconButton.svelte";
 	import Select from "$/ui/Select.svelte";
@@ -63,7 +64,7 @@
 </script>
 
 <section class="status-config" class:story-config={!!story} aria-label={t("statusConfig.title")}>
-	<h2>{t("statusConfig.title")}</h2>
+	{#if person}<Heading title={t("statusConfig.title")} />{:else}<h2>{t("statusConfig.title")}</h2>{/if}
 	{#if story && config.legacy}<p class="note">{t("statusConfig.legacy")}</p>{/if}
 	{#if story && config.inherited}<p class="note">{t("statusConfig.inherited")}</p>{/if}
 	{#if person}<p class="note">{t("statusConfig.characterHelp")}</p>{/if}

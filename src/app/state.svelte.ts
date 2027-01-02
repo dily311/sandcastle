@@ -823,14 +823,23 @@ export function createApp(transport: TaskTransport) {
 				return null;
 			}
 		},
-		async savePerson(id: string, patch: { name?: string; cardJson?: string; metaJson?: string }) {
+		async savePerson(id: string, patch: { name?: string; cardJson?: string; metaJson?: string }, rollbackDraft = false) {
+			const before = people.find(p => p.id === id);
+			const stamp = writes.stamp;
 			try {
-				// Shown at once and kept when saving fails, so that the next save carries it along.
+				// Autosaving fields retain what was typed; explicit inline drafts can retry after rollback.
 				people = people.map(p => (p.id === id ? { ...p, ...patch } : p));
 				const saved = await writes.run(id, () => commands.storyUpdatePersonV1({ id, ...patch }));
 				if (writes.idle(id)) keepPerson(saved);
+				return true;
 			} catch (error) {
+				const current = people.find(p => p.id === id);
+				if (rollbackDraft && before && current && writes.idle(id) && stamp === writes.stamp && Object.entries(patch).every(([key, value]) => current[key as keyof typeof patch] === value)) {
+					// Roll back only the fields in this write; unrelated metadata/name/card edits stay.
+					keepPerson({ ...current, ...Object.fromEntries(Object.keys(patch).map(key => [key, before[key as keyof typeof patch]])) });
+				}
 				showError(t("error.save"), error);
+				return false;
 			}
 		},
 		/** The pictures someone wears, all at once. Says so to the caller when it fails. */
