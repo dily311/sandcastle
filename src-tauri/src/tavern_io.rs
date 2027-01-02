@@ -188,6 +188,7 @@ pub fn conflicts(tx: &Tx<'_>, decoded: &Decoded) -> s::Result<Vec<TavernImportCo
                 id: p.id,
                 name: p.name,
                 updated_at_ms: p.updated_at_ms.to_string(),
+                chat_replace_token: None,
             })
             .collect()
     } else if let Some(item) = decoded.items.first() {
@@ -197,6 +198,7 @@ pub fn conflicts(tx: &Tx<'_>, decoded: &Decoded) -> s::Result<Vec<TavernImportCo
                 id: i.id,
                 name: i.name,
                 updated_at_ms: i.updated_at.to_string(),
+                chat_replace_token: None,
             })
             .collect()
     } else {
@@ -388,6 +390,115 @@ fn new_chat_person(
     )?;
     made.push((kind.into(), person.id.clone()));
     Ok(person.id)
+}
+
+/// The target must still be idle and carry the exact title/identity and previewed state.
+/// Retain the prior story as a normal visible version, not as expiring trash.
+fn chat_conflict(tx: &Tx<'_>, story: &s::StoryRecord) -> s::Result<TavernImportConflictV1> {
+    let cast = s::non_persona_cast(tx, &story.id)?;
+    let meta: Value = serde_json::from_str(&story.meta_json).unwrap_or_default();
+    let has_work: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM scheduled_events WHERE story_id=?1 AND status IN ('pending','dispatched'))
+         OR EXISTS(SELECT 1 FROM proactive_policies WHERE story_id=?1 AND enabled=1)
+         OR EXISTS(SELECT 1 FROM held_drafts WHERE story_id=?1 AND status='pending')
+         OR EXISTS(SELECT 1 FROM generation_group_reservations WHERE story_id=?1 AND status='reserved')",
+        [&story.id],
+        |row| row.get(0),
+    )?;
+    let valid_people = story.persona_id.as_ref().is_some_and(|id| s::person(tx, id).is_ok_and(|p| p.kind == "persona"))
+        && cast.iter().any(|id| s::person(tx, id).is_ok_and(|p| p.kind == "character"));
+    let token = if has_work || !valid_people || meta["later"].as_array().is_some_and(|items| !items.is_empty()) {
+        None
+    } else {
+        let revs: (i64, i64) = tx.query_row("SELECT count(*),coalesce(sum(rev),0) FROM event WHERE story_id=?", [&story.id], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?;
+        let version = serde_json::json!({"id":story.id,"name":story.title,"updatedAt":story.updated_at_ms,
+            "tip":s::tip_seq_including_deleted(tx,&story.id)?,"eventRevs":revs,"restore":s::current_restore_generation(tx)?,
+            "persona":story.persona_id,"cast":cast,"meta":story.meta_json,"parent":story.parent_id,"forkSeq":story.fork_seq,"forkRev":story.fork_revision});
+        Some(format!("{:x}", Sha256::digest(version.to_string().as_bytes())))
+    };
+    Ok(TavernImportConflictV1 {
+        id: story.id.clone(),
+        name: story.title.clone(),
+        updated_at_ms: story.updated_at_ms.to_string(),
+        chat_replace_token: token,
+    })
+}
+
+/// Both standalone preview and replacement parse the very same bounded bytes. The replacement
+/// cannot use a different file after the user chooses its target.
+pub fn checked_chat_source(bytes: &[u8], expected: Option<&str>) -> s::Result<(String, t::TavernChatLog)> {
+    let fingerprint = format!("{:x}", Sha256::digest(bytes));
+    if expected.is_some_and(|hash| hash != fingerprint) {
+        return Err(s::INVALID);
+    }
+    Ok((fingerprint, t::parse_chat_jsonl(bytes).map_err(parse_error)?))
+}
+
+pub fn preview_chat_replacement(tx: &Tx<'_>, title: &str) -> s::Result<Vec<TavernImportConflictV1>> {
+    let mut matches = s::list_stories(tx, false)?
+        .into_iter()
+        .filter(|story| story.title == title)
+        .map(|story| chat_conflict(tx, &story))
+        .collect::<s::Result<Vec<_>>>()?;
+    matches.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(matches)
+}
+
+pub fn replace_chat(
+    tx: &Tx<'_>,
+    hook: &dyn s::EventMutationHook,
+    log: t::TavernChatLog,
+    target: NewChatTarget,
+    data_dir: &Path,
+    confirmed: TavernImportConflictV1,
+) -> s::Result<ImportedChat> {
+    let prior = s::story(tx, &confirmed.id)?;
+    if confirmed.chat_replace_token.is_none()
+        || chat_conflict(tx, &prior)? != confirmed
+        || target.title.as_deref() != Some(prior.title.as_str())
+        || target.channel != "scene"
+        || target.persona_id.is_none()
+        || target.persona_id != prior.persona_id
+        || target
+            .character_id
+            .as_ref()
+            .is_none_or(|id| !s::non_persona_cast(tx, &prior.id).is_ok_and(|cast| cast.contains(id)))
+    {
+        return Err(s::INVALID);
+    }
+    // No old content is touched until the new independent import is complete in this transaction.
+    let mut result = import_new_chat(tx, hook, log, target, data_dir)?;
+    let stamp = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S%.3f UTC").to_string();
+    let previous_title = format!("{} (Previous version {stamp})", prior.title);
+    s::update_story(
+        tx,
+        s::UpdateStoryInput {
+            id: prior.id.clone(),
+            title: Some(previous_title.clone()),
+            persona_id: None,
+            clear_persona: false,
+            meta_json: None,
+            meta_patch: None,
+        },
+    )?;
+    // Previous-version pointer is provenance only; never use it to inherit prompt context.
+    s::update_story(
+        tx,
+        s::UpdateStoryInput {
+            id: result.story_id.clone(),
+            title: None,
+            persona_id: None,
+            clear_persona: false,
+            meta_json: None,
+            meta_patch: Some(json(serde_json::json!({"tavernPreviousVersionStoryId":prior.id}))?),
+        },
+    )?;
+    result.warnings.push(format!(
+        "Previous story kept without expiry as '{previous_title}'. No earlier history or related records were moved."
+    ));
+    Ok(result)
 }
 
 pub fn import_new_chat(tx: &Tx<'_>, hook: &dyn s::EventMutationHook, log: t::TavernChatLog, target: NewChatTarget, data_dir: &Path) -> s::Result<ImportedChat> {
@@ -1051,6 +1162,7 @@ fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Re
             id: person.id,
             name: person.name.clone(),
             updated_at_ms: person.updated_at_ms.to_string(),
+            chat_replace_token: None,
         };
         // Source-labelled placeholders are deliberately not named like real people. Retain their
         // original alias as an explicit fallback reuse option; never match it automatically.
@@ -1078,14 +1190,15 @@ fn collisions_for(tx: &Tx<'_>, mut rows: Vec<TavernArchiveCollisionV1>) -> s::Re
             id: i.id,
             name: i.name,
             updated_at_ms: i.updated_at.to_string(),
+            chat_replace_token: None,
         });
     }
-    for story in s::list_stories(tx, false)? {
-        known.entry(("chat".into(), story.title.clone())).or_default().push(TavernImportConflictV1 {
-            id: story.id,
-            name: story.title,
-            updated_at_ms: story.updated_at_ms.to_string(),
-        });
+    let chat_titles: HashSet<_> = rows.iter().filter(|row| row.kind == "chat").map(|row| row.name.as_str()).collect();
+    for story in s::list_stories(tx, false)?
+        .into_iter()
+        .filter(|story| chat_titles.contains(story.title.as_str()))
+    {
+        known.entry(("chat".into(), story.title.clone())).or_default().push(chat_conflict(tx, &story)?);
     }
     let mut counts = HashMap::new();
     for row in &rows {
@@ -1124,12 +1237,11 @@ fn validate_decisions(preview: &TavernArchivePreviewV1, choices: Vec<TavernArchi
         let valid = match choice.action {
             TavernArchiveActionV1::AddNew | TavernArchiveActionV1::Skip => choice.target.is_none(),
             TavernArchiveActionV1::Overwrite => {
-                row.kind != "chat"
-                    && row.kind != "persona_fallback"
+                row.kind != "persona_fallback"
                     && choice
                         .target
                         .as_ref()
-                        .is_some_and(|t| row.matches.contains(t) && overwritten.insert(t.id.clone()))
+                        .is_some_and(|t| row.matches.contains(t) && (row.kind != "chat" || t.chat_replace_token.is_some()) && overwritten.insert(t.id.clone()))
             }
             TavernArchiveActionV1::Reuse => row.kind == "persona_fallback" && choice.target.as_ref().is_some_and(|t| row.matches.contains(t)),
         };
@@ -1614,11 +1726,14 @@ impl FolderImport<'_> {
         };
         let hook = self.store.hook.clone();
         let data_dir = self.store.data_dir.clone();
-        let chat = self.db.block_on(
-            self.store
-                .db
-                .execute_write(move |tx| import_new_chat(tx, hook.as_ref(), log, target, &data_dir)),
-        )?;
+        let overwrite = self.overwrite(&archive_key(entry));
+        let chat = self.db.block_on(self.store.db.execute_write(move |tx| {
+            if let Some(selected) = overwrite {
+                replace_chat(tx, hook.as_ref(), log, target, &data_dir, selected)
+            } else {
+                import_new_chat(tx, hook.as_ref(), log, target, &data_dir)
+            }
+        }))?;
         for (kind, id) in &chat.created_people {
             if kind == "character" {
                 missing_characters.insert(missing_key.clone(), id.clone());

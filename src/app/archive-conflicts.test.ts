@@ -45,11 +45,13 @@ it("checks a standalone chat title and only adds new when confirmed", async () =
 	const file = new File(['{"user_name":"Me","character_name":"Yuna"}\n{}'], "Bookstore Saturday.jsonl");
 	const imports = createImports(transport, async () => {});
 	const skipped = imports.run(false, [file]);
-	await vi.waitFor(() => expect(imports.asked?.duplicateCount).toBe(1));
-	imports.asked!.answer(null);
+	await vi.waitFor(() => expect(imports.conflict?.matches).toHaveLength(1));
+	imports.conflict!.answer(null);
 	await skipped;
 	expect(write).not.toHaveBeenCalled();
 	const added = imports.run(false, [file]);
+	await vi.waitFor(() => expect(imports.conflict?.matches).toHaveLength(1));
+	imports.conflict!.answer("new");
 	await vi.waitFor(() => expect(imports.asked?.duplicateCount).toBe(1));
 	imports.asked!.answer({ personaId: "person-user", characterId: "person-yuna" });
 	await added;
@@ -72,4 +74,23 @@ it("reports a successful standalone chat import with explicit missing placeholde
 	expect(report?.counts.chats).toBe(1);
 	expect(report?.counts.warnings).toHaveLength(1);
 	expect(report?.failed).toEqual([]);
+});
+
+
+it("sends the explicitly selected chat target and original preview fingerprint through replacement only", async () => {
+	const transport=createMockTransport();
+	const add=vi.spyOn(transport.commands,"tavernImportChatJsonlV1");
+	const replace=vi.spyOn(transport.commands,"tavernReplaceChatJsonlV1");
+	const imports=createImports(transport,async()=>{});
+	const file=new File(['{"user_name":"Me","character_name":"Yuna"}\n{}'],"Bookstore Saturday.jsonl");
+	const pending=imports.run(false,[file]);
+	await vi.waitFor(()=>expect(imports.conflict?.matches).toHaveLength(1));
+	const target=imports.conflict!.matches[0];
+	imports.conflict!.answer(target);
+	await vi.waitFor(()=>expect(imports.asked?.replacement).toEqual(target));
+	imports.asked!.answer({personaId:"person-user",characterId:"person-yuna"});
+	const report=await pending;
+	expect(add).not.toHaveBeenCalled();
+	expect(replace).toHaveBeenCalledWith(expect.objectContaining({fingerprint:"mock-chat-fingerprint",target,input:expect.objectContaining({title:"Bookstore Saturday",personaId:"person-user",characterId:"person-yuna"})}));
+	expect(report?.counts.chats).toBe(1);
 });

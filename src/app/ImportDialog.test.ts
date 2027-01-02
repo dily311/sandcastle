@@ -11,7 +11,7 @@ import type { Report, Conflict, Asked } from "./imports.svelte";
 const { imports } = vi.hoisted(() => ({
 	imports: { report: null as Report | null, now: null, asked: null as Asked | null, conflict: null as Conflict | null, close: vi.fn() },
 }));
-vi.mock("$/app/state.svelte", () => ({ useApp: () => ({ imports, people: [] }) }));
+vi.mock("$/app/state.svelte", () => ({ useApp: () => ({ imports, people: [], person: () => undefined }) }));
 
 beforeEach(() => {
 	imports.close.mockReset();
@@ -51,13 +51,13 @@ it("keeps ordinary import reports dismissible by the backdrop", async () => {
 	expect(imports.close).toHaveBeenCalledTimes(1);
 });
 
-it("never renders an overwrite control for a colliding archive conversation", async () => {
+it("never offers replacement for a chat without a valid preview token", async () => {
 	const answer = vi.fn();
 	imports.report = null;
 	imports.conflict = { file: "archive.zip · Talk", matches: [{ id: "old-story", name: "Talk", updatedAtMs: "42" }], kind: "chat", answer };
 	render(ImportDialog);
 	const dialog = within(await screen.findByRole("dialog", { name: t("tavern.conflict") }));
-	expect(dialog.queryByRole("button", { name: t("tavern.overwrite") })).toBeNull();
+	expect(dialog.queryByRole("button", { name: t("tavern.replaceKeepPrevious") })).toBeNull();
 	expect(dialog.queryByRole("button", { name: new RegExp(t("tavern.conflictTarget")) })).toBeNull();
 	await fireEvent.click(dialog.getByRole("button", { name: t("tavern.keepBoth") }));
 	expect(answer).toHaveBeenCalledWith("new");
@@ -108,4 +108,19 @@ it("offers clearly marked placeholder choices when both people are absent", asyn
 	expect(dialog.getByText(t("tavern.missingCharacter"))).toBeVisible();
 	await fireEvent.click(dialog.getByRole("button", { name: t("tavern.bring") }));
 	expect(answer).toHaveBeenCalledWith({ personaId: null, characterId: null });
+});
+
+
+it("shows recoverable replacement only for an explicitly selectable chat target", async () => {
+	const answer=vi.fn(); imports.report=null;
+	const target={id:"old-story",name:"Talk",updatedAtMs:"42",chatReplaceToken:"confirmed"};
+	imports.conflict={file:"archive.zip · Talk",matches:[target],kind:"chat",answer};
+	render(ImportDialog);
+	const dialog=within(await screen.findByRole("dialog",{name:t("tavern.conflict")}));
+	const replace=dialog.getByRole("button",{name:t("tavern.replaceKeepPrevious")});
+	expect(replace).toBeDisabled();
+	await fireEvent.click(dialog.getByRole("button",{name:new RegExp(t("tavern.conflictTarget"))}));
+	await fireEvent.click(await screen.findByRole("option",{name:/Talk/}));
+	await fireEvent.click(replace);
+	expect(answer).toHaveBeenCalledWith(target);
 });

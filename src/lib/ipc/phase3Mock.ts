@@ -15,7 +15,7 @@ import type {
 	StoryLibraryBindingV1_Serialize as StoryLibraryBinding,
 	TavernImportResultV1_Serialize as TavernImportResult,
 	TavernImportInputV1_Deserialize,
-	TavernImportConflictV1,
+	TavernImportConflictV1_Serialize,
 	commands,
 } from "$/lib/bindings";
 import phase3Golden from "../../../plans/contracts/phase3-v1.fixtures.json?raw";
@@ -435,14 +435,14 @@ export function createPhase3MockHandlers(
 		return `${base}-${n}`;
 	}
 
-	async function importFile(input: TavernImportInputV1_Deserialize, preview: boolean): Promise<TavernImportResult & { conflicts?: TavernImportConflictV1[] }> {
+	async function importFile(input: TavernImportInputV1_Deserialize, preview: boolean): Promise<TavernImportResult & { conflicts?: TavernImportConflictV1_Serialize[] }> {
 		requireStoryReady();
 		const fileName = requireText(input.fileName, "fileName");
 		const bytes = decodeBase64Bytes(input.payloadBase64);
 		const parsed = extractJsonFromTavernBytes(bytes);
 		const scope: LibraryScope = input.scope ?? "global";
 		const scopeId = normOpt(input.scopeId);
-		const summary = (kind: TavernImportResult["detectedKind"], conflicts: TavernImportConflictV1[]): TavernImportResult & { conflicts: TavernImportConflictV1[] } => ({
+		const summary = (kind: TavernImportResult["detectedKind"], conflicts: TavernImportConflictV1_Serialize[]): TavernImportResult & { conflicts: TavernImportConflictV1_Serialize[] } => ({
 			detectedKind: kind, createdPerson: null, createdItems: [], alternateGreetingCount: 0, warnings: [], conflicts,
 		});
 		const matches = (kind: LibraryKind, name: string) =>
@@ -455,7 +455,7 @@ export function createPhase3MockHandlers(
 			return chosen.id;
 		};
 		const toConflict = ({ id, name, updatedAtMs }: { id: string; name: string; updatedAtMs: string }) => ({ id, name, updatedAtMs });
-		const libraryImport = (kind: "preset" | "regex" | "lorebook" | "quick_reply", name: string, data: string, raw: string): TavernImportResult & { conflicts?: TavernImportConflictV1[] } => {
+		const libraryImport = (kind: "preset" | "regex" | "lorebook" | "quick_reply", name: string, data: string, raw: string): TavernImportResult & { conflicts?: TavernImportConflictV1_Serialize[] } => {
 			const candidates = matches(kind, name);
 			if (preview) return summary(kind, candidates.map(toConflict));
 			const id = check(candidates);

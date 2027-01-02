@@ -479,6 +479,60 @@ pub async fn tavern_import_chat_jsonl_v1(state: State<'_, AppState>, input: Tave
 
 #[tauri::command]
 #[specta::specta]
+pub async fn tavern_preview_chat_jsonl_v1(state: State<'_, AppState>, input: TavernImportChatJsonlInputV1) -> Result<TavernChatImportPreviewV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    if normalize_optional_id(input.story_id).is_some() {
+        return Err(invalid());
+    }
+    let title = required(input.title.ok_or_else(invalid)?)?;
+    let raw = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
+    let (fingerprint, _) = tavern_io::checked_chat_source(&raw, None).map_err(|e| track(&state, e))?;
+    let matches = store
+        .db
+        .execute_read(move |tx| tavern_io::preview_chat_replacement(tx, &title))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(TavernChatImportPreviewV1 { fingerprint, matches })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn tavern_replace_chat_jsonl_v1(state: State<'_, AppState>, input: TavernChatReplaceInputV1) -> Result<TavernImportChatJsonlResultV1, IpcErrorV1> {
+    let store = ready(&state)?.operation().await;
+    let TavernChatReplaceInputV1 {
+        input,
+        fingerprint,
+        target: confirmed,
+    } = input;
+    if normalize_optional_id(input.story_id).is_some() {
+        return Err(invalid());
+    }
+    let raw = t::decode_import(&input.payload_base64).map_err(|_| error("TAVERN_PARSE_ERROR"))?;
+    let (_, log) = tavern_io::checked_chat_source(&raw, Some(&fingerprint)).map_err(|e| track(&state, e))?;
+    let target = tavern_io::NewChatTarget {
+        title: normalize_optional_id(input.title),
+        persona_id: input.persona_id.map(required).transpose()?,
+        character_id: input.character_id.map(required).transpose()?,
+        channel: normalize_optional_id(input.channel).unwrap_or_else(|| "scene".into()),
+        source_owner: None,
+    };
+    let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
+    let chat = store
+        .db
+        .execute_write(move |tx| tavern_io::replace_chat(tx, hook.as_ref(), log, target, &data_dir, confirmed))
+        .await
+        .map_err(|e| track(&state, e))?;
+    Ok(TavernImportChatJsonlResultV1 {
+        story_id: chat.story_id,
+        imported_events: chat.events,
+        imported_swipes: chat.swipes,
+        warnings: chat.warnings,
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn tavern_export_chat_jsonl_v1(state: State<'_, AppState>, input: TavernExportChatJsonlInputV1) -> Result<TavernExportResultV1, IpcErrorV1> {
     let store = ready(&state)?;
     let sid = required(input.story_id)?;

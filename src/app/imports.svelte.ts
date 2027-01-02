@@ -20,6 +20,7 @@ export interface Asked {
 	user: string;
 	character: string;
 	duplicateCount: number;
+	replacement?: TavernImportConflictV1;
 	answer: (who: { personaId: string | null; characterId: string | null } | null) => void;
 }
 export interface Conflict {
@@ -82,11 +83,24 @@ export function createImports({ commands, events }: TaskTransport, reload: () =>
 			// The engine says what is wrong with it.
 		}
 		const title = file.name.replace(/\.jsonl$/i, "");
-		const duplicateCount = (await commands.storyListV1(false)).filter(story => story.title === title).length;
-		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), duplicateCount, answer }));
+		const payloadBase64 = await base64(file);
+		// Native preview binds the exact bytes and active targets; an older host cannot silently replace.
+		const preview = await commands.tavernPreviewChatJsonlV1({ payloadBase64, title });
+		const duplicateCount = preview.matches.length;
+		let replacement: TavernImportConflictV1 | undefined;
+		if (duplicateCount) {
+			const choice = await new Promise<Parameters<Conflict["answer"]>[0]>(answer => (conflict = { file: file.name, matches: preview.matches, kind: "chat", answer }));
+			conflict = null;
+			if (!choice) return;
+			if (choice !== "new") replacement = choice;
+		}
+		const who = await new Promise<Parameters<Asked["answer"]>[0]>(answer => (asked = { file: file.name, user: String(names.user_name ?? ""), character: String(names.character_name ?? ""), duplicateCount, replacement, answer }));
 		asked = null;
 		if (!who) return;
-		const { storyId, warnings } = await commands.tavernImportChatJsonlV1({ payloadBase64: await base64(file), title, ...who });
+		const input = { payloadBase64, title, ...who };
+		const { storyId, warnings } = replacement
+			? await commands.tavernReplaceChatJsonlV1({ input, fingerprint: preview.fingerprint, target: replacement })
+			: await commands.tavernImportChatJsonlV1(input);
 		into.counts.warnings.push(...(warnings ?? []));
 		into.counts.chats += 1;
 		into.stories.push(storyId);

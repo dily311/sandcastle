@@ -43,6 +43,8 @@ type Stage12Commands = Pick<
 	| "promptFormatsV1"
 	| "dataResetAllV1"
 	| "tavernImportChatJsonlV1"
+	| "tavernPreviewChatJsonlV1"
+	| "tavernReplaceChatJsonlV1"
 	| "tavernExportChatJsonlV1"
 	| "slashListCommandsV1"
 	| "slashExecuteV1"
@@ -141,7 +143,7 @@ function mockStory(id: string, title = "Mock Story", metaJson = "{}"): StoryReco
 	};
 }
 
-export function createStage12MockHandlers(requireStoryReady: () => void): Stage12Commands {
+export function createStage12MockHandlers(requireStoryReady: () => void, stories: () => Promise<StoryRecordV1_Serialize[]>): Stage12Commands {
 	let settings: AppSettingsV1_Serialize = {
 		music: { autoplayInStory: true, allowYoutubeEmbed: false, volume: 60, muted: false, fadeMs: 800, duckPercent: 20, onLeaveStory: "pause", alwaysShown: false },
 		language: "ko",
@@ -307,6 +309,12 @@ export function createStage12MockHandlers(requireStoryReady: () => void): Stage1
 		},
 		promptFormatsV1: async () => ({ memoryExtract: "Return only one JSON object.", memoryCompress: "Return only one JSON object {title:string,summary:string}." }),
 		dataResetAllV1: async () => ({ restarting: true }),
+		tavernPreviewChatJsonlV1: async input => ({ fingerprint: "mock-chat-fingerprint", matches: (await stories()).filter(story=>story.title===input.title).map(story=>({ id:story.id,name:story.title,updatedAtMs:story.updatedAtMs,chatReplaceToken:`mock-${story.id}-${story.updatedAtMs}` })) }),
+		tavernReplaceChatJsonlV1: async ({input,fingerprint,target}) => {
+			requireStoryReady();
+			if (fingerprint!=="mock-chat-fingerprint" || !target.chatReplaceToken || input.title!==target.name) throw new Error("VALIDATION_ERROR");
+			return { storyId:`mock-imported-${++serial}`,importedEvents:0,importedSwipes:0,warnings:["Previous version retained."] };
+		},
 		tavernImportChatJsonlV1: async (input: TavernImportChatJsonlInputV1_Deserialize): Promise<TavernImportChatJsonlResultV1_Serialize> => {
 			requireStoryReady();
 			if (input.storyId) throw new Error("Existing story import is not allowed");

@@ -287,6 +287,8 @@ export const linkCommandTable = {
 	deviceLinkRejectSecretsGrantV1: { cmd: "device_link_reject_secrets_grant_v1", args: ["grantId"], policy: "host_only" },
 	deviceLinkRejectSecretsUploadV1: { cmd: "device_link_reject_secrets_upload_v1", args: ["grantId"], policy: "host_only" },
 	tavernImportChatJsonlV1: { cmd: "tavern_import_chat_jsonl_v1", args: ["input"], policy: "manage" },
+	tavernPreviewChatJsonlV1: { cmd: "tavern_preview_chat_jsonl_v1", args: ["input"], policy: "manage" },
+	tavernReplaceChatJsonlV1: { cmd: "tavern_replace_chat_jsonl_v1", args: ["input"], policy: "manage" },
 	tavernExportChatJsonlV1: { cmd: "tavern_export_chat_jsonl_v1", args: ["input"], policy: "chat" },
 	slashListCommandsV1: { cmd: "slash_list_commands_v1", args: [], policy: "chat" },
 	slashExecuteV1: { cmd: "slash_execute_v1", args: ["input"], policy: "chat" },

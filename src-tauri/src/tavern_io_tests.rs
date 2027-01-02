@@ -731,6 +731,7 @@ async fn checked_archive_previews_all_collisions_and_only_adds_or_skips_chats() 
     let chat_decision = invalid.iter_mut().find(|d| d.key == row.key).unwrap();
     chat_decision.action = TavernArchiveActionV1::Overwrite;
     chat_decision.target = row.matches.first().cloned();
+    chat_decision.target.as_mut().unwrap().chat_replace_token = None;
     let error = blocking(&store, {
         let zip = zip.clone();
         let hash = preview.fingerprint.clone();
@@ -1089,4 +1090,190 @@ async fn archive_settings_regex_import_keeps_valid_sibling_and_original_data() {
     let items = read(&store, |tx| s::library_list(tx, Some("regex"), false)).await;
     assert_eq!(serde_json::from_str::<Value>(&items[0].raw_json).unwrap(), scripts);
     assert_eq!(t::parse_regex_scripts(items[0].data_json.as_bytes()).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn checked_archive_replacement_keeps_prior_story_live_and_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let card = json!({"name":"Aria","description":"Plain card"}).to_string();
+    let zip = dir.path().join("replace.zip");
+    let log = |body: &str| {
+        format!(
+            "{}\n{}",
+            json!({"user_name":"Reader","character_name":"Aria"}),
+            json!({"name":"Reader","is_user":true,"mes":body,"send_date":"2024-05-01T12:00:00Z"})
+        )
+    };
+    let old = log("Old text");
+    zip_at(&zip, &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Talk.jsonl", old.as_bytes())]);
+    let first = blocking(&store, {
+        let zip = zip.clone();
+        move |st| import_archive(st, &zip, &quiet)
+    })
+    .await
+    .unwrap();
+    let previous = first.created_story_ids[0].clone();
+    let fresh = log("New text");
+    zip_at(&zip, &[("characters/Aria.json", card.as_bytes()), ("chats/Aria/Talk.jsonl", fresh.as_bytes())]);
+    let got = blocking(&store, move |st| {
+        let preview = preview_archive(st, &zip)?;
+        let choices = preview
+            .collisions
+            .iter()
+            .map(|row| TavernArchiveDecisionV1 {
+                key: row.key.clone(),
+                action: if row.kind == "persona_fallback" {
+                    TavernArchiveActionV1::Reuse
+                } else {
+                    TavernArchiveActionV1::Overwrite
+                },
+                target: row.matches.first().cloned(),
+            })
+            .collect();
+        import_archive_checked(st, &zip, &preview.fingerprint, choices, &quiet)
+    })
+    .await
+    .unwrap();
+    assert_eq!(got.counts.chats, 1);
+    let new = got.created_story_ids[0].clone();
+    assert_ne!(previous, new);
+    read(&store, move |tx| {
+        let prior = s::story(tx, &previous)?;
+        assert!(prior.title.starts_with("Talk"));
+        assert_ne!(prior.title, "Talk");
+        assert_eq!(prior.deleted_at_ms, None);
+        assert_eq!(s::story(tx, &new)?.title, "Talk");
+        assert_eq!(s::timeline(tx, &previous, None, &[], 10)?.events[0].body, "Old text");
+        let imported = s::timeline(tx, &new, None, &[], 10)?;
+        assert_eq!(imported.events[0].body, "New text");
+        assert_eq!(imported.events[0].real_at_ms, 1714564800000);
+        Ok(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standalone_replacement_checks_exact_source_and_stale_target_and_keeps_old_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = StoryStore::open_file(dir.path()).unwrap();
+    let raw = |body: &str| {
+        format!(
+            "{}\n{}",
+            json!({"user_name":"Reader","character_name":"Aria"}),
+            json!({"name":"Reader","is_user":true,"mes":body,"send_date":"2024-05-01T12:00:00Z"})
+        )
+    };
+    let (hash, log) = checked_chat_source(raw("Old").as_bytes(), None).unwrap();
+    assert!(checked_chat_source(raw("Different").as_bytes(), Some(&hash)).is_err());
+    let hook = store.hook.clone();
+    let data_dir = store.data_dir.clone();
+    let prior = store
+        .db
+        .execute_write(move |tx| {
+            import_new_chat(
+                tx,
+                hook.as_ref(),
+                log,
+                NewChatTarget {
+                    title: Some("Talk".into()),
+                    persona_id: None,
+                    character_id: None,
+                    channel: "scene".into(),
+                    source_owner: None,
+                },
+                &data_dir,
+            )
+        })
+        .await
+        .unwrap()
+        .story_id;
+    let (persona, character) = read(&store, {
+        let prior = prior.clone();
+        move |tx| {
+            Ok((
+                s::story(tx, &prior)?.persona_id.unwrap(),
+                s::non_persona_cast(tx, &prior)?.into_iter().next().unwrap(),
+            ))
+        }
+    })
+    .await;
+    store
+        .db
+        .execute_write({
+            let prior = prior.clone();
+            move |tx| {
+                tx.execute(
+                    "INSERT INTO proactive_policies(story_id,enabled,updated_at) VALUES(?,1,?)",
+                    (&prior, s::now_ms()),
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    assert!(read(&store, |tx| preview_chat_replacement(tx, "Talk")).await[0].chat_replace_token.is_none());
+    store
+        .db
+        .execute_write({
+            let prior = prior.clone();
+            move |tx| {
+                tx.execute("UPDATE proactive_policies SET enabled=0 WHERE story_id=?", [prior])?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    let stale = read(&store, |tx| preview_chat_replacement(tx, "Talk")).await.remove(0);
+    let hook = store.hook.clone();
+    store
+        .db
+        .execute_write({
+            let prior = prior.clone();
+            move |tx| {
+                s::mutate_event(tx, hook.as_ref(), &prior, 1, s::EventMutation::EditBody("Edited old".into()))?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+    let target = || NewChatTarget {
+        title: Some("Talk".into()),
+        persona_id: Some(persona.clone()),
+        character_id: Some(character.clone()),
+        channel: "scene".into(),
+        source_owner: None,
+    };
+    let attempt = |selected: TavernImportConflictV1| {
+        let target = target();
+        let hook = store.hook.clone();
+        let data_dir = store.data_dir.clone();
+        let log = checked_chat_source(raw("New").as_bytes(), None).unwrap().1;
+        store
+            .db
+            .execute_write(move |tx| replace_chat(tx, hook.as_ref(), log, target, &data_dir, selected))
+    };
+    assert!(attempt(stale).await.is_err());
+    assert_eq!(read(&store, |tx| s::list_stories(tx, false)).await.len(), 1);
+    let selected = read(&store, |tx| preview_chat_replacement(tx, "Talk")).await.remove(0);
+    let new = attempt(selected).await.unwrap().story_id;
+    read(&store, move |tx| {
+        let old = s::story(tx, &prior)?;
+        let current = s::story(tx, &new)?;
+        assert_eq!(old.deleted_at_ms, None);
+        assert_ne!(old.title, "Talk");
+        assert_eq!(current.title, "Talk");
+        assert_eq!(s::timeline(tx, &prior, None, &[], 10)?.events[0].body, "Edited old");
+        assert_eq!(s::timeline(tx, &new, None, &[], 10)?.events[0].body, "New");
+        assert_eq!(
+            serde_json::from_str::<Value>(&current.meta_json).unwrap()["tavernPreviousVersionStoryId"],
+            prior
+        );
+        assert!(serde_json::from_str::<Value>(&old.meta_json)
+            .unwrap()
+            .get("tavernPreviousVersionStoryId")
+            .is_none());
+        Ok(())
+    })
+    .await;
 }

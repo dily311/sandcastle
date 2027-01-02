@@ -465,7 +465,7 @@ export function createMockTransport(initial: MockFixtures = {}) {
 			return { task: structuredClone(task), deduplicated: false };
 		}),
 		...createMediaMockHandlers(requireStoryReady),
-		...createStage12MockHandlers(requireStoryReady),
+		...createStage12MockHandlers(requireStoryReady, () => mock.storyListV1(false)),
 		...createPricesMockHandlers(requireStoryReady, phase1State),
 		...createScriptsMockHandlers(requireStoryReady, input => mock.storyAppendEventV1({ ...input, uid: null, place: null, atMs: null })),
 	};

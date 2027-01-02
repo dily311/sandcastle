@@ -290,6 +290,8 @@ macro_rules! link_commands {
             device_link_reject_secrets_grant_v1: HostOnly blocked(state, grantId) None,
             device_link_reject_secrets_upload_v1: HostOnly blocked(state, grantId) None,
             tavern_import_chat_jsonl_v1: Manage call(state, input) None,
+            tavern_preview_chat_jsonl_v1: Manage call(state, input) None,
+            tavern_replace_chat_jsonl_v1: Manage call(state, input) None,
             tavern_export_chat_jsonl_v1: Chat call(state, input) None,
             slash_list_commands_v1: Chat plain() None,
             slash_execute_v1: Chat call(state, input) Input,

@@ -85,6 +85,9 @@ pub struct TavernImportConflictV1 {
     pub id: String,
     pub name: String,
     pub updated_at_ms: String,
+    /// Only eligible chat targets contain a preview token. A missing token never authorizes replacement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat_replace_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]

@@ -290,6 +290,21 @@ pub struct TavernImportChatJsonlInputV1 {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
+pub struct TavernChatImportPreviewV1 {
+    pub fingerprint: String,
+    pub matches: Vec<super::phase3_contract::TavernImportConflictV1>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct TavernChatReplaceInputV1 {
+    pub input: TavernImportChatJsonlInputV1,
+    pub fingerprint: String,
+    pub target: super::phase3_contract::TavernImportConflictV1,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
 pub struct TavernImportChatJsonlResultV1 {
     pub story_id: String,
     pub imported_events: u32,

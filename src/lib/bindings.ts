@@ -56,7 +56,7 @@ export const commands = {
 	generateListCacheDiagnosticsV1: (storyId: string, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheDiagnosticV1_Serialize[]>("generate_list_cache_diagnostics_v1", { storyId, limit }, options),
 	providerListModelsV1: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("provider_list_models_v1", { profileId }, options),
 	/**  Read-only import scan: older linked hosts reject the new command instead of accidentally importing. */
-	tavernPreviewV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportConflictV1[]>("tavern_preview_v1", { input }, options),
+	tavernPreviewV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportConflictV1_Serialize[]>("tavern_preview_v1", { input }, options),
 	tavernImportV1: (input: TavernImportInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportResultV1_Serialize>("tavern_import_v1", { input }, options),
 	libraryListV1: (kind: LibraryKindV1 | null, includeDeleted: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize[]>("library_list_v1", { kind, includeDeleted }, options),
 	libraryUpsertV1: (input: UpsertLibraryItemInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<LibraryItemV1_Serialize>("library_upsert_v1", { input }, options),
@@ -139,7 +139,7 @@ export const commands = {
 	tavernExportLorebookV1: (libraryItemId: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_lorebook_v1", { libraryItemId }, options),
 	tavernExportBundleV1: (input: TavernExportBundleInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_bundle_v1", { input }, options),
 	/**  Scans the staged archive without creating people, stories, library rows or blobs. */
-	tavernPreviewArchiveV1: (sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchivePreviewV1>("tavern_preview_archive_v1", { sourcePath }, options),
+	tavernPreviewArchiveV1: (sourcePath: string, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchivePreviewV1_Serialize>("tavern_preview_archive_v1", { sourcePath }, options),
 	/**  Imports only after all collision choices have been validated again. */
 	tavernImportArchiveCheckedV1: (input: TavernArchiveCheckedInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernArchiveImportResultV1>("tavern_import_archive_checked_v1", { input }, options),
 	/**  Imports a `.charx` character or a ZIP of SillyTavern's `data/default-user`. */
@@ -364,6 +364,8 @@ export const commands = {
 	deviceLinkRejectSecretsGrantV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_grant_v1", { grantId }, options),
 	deviceLinkRejectSecretsUploadV1: (grantId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("device_link_reject_secrets_upload_v1", { grantId }, options),
 	tavernImportChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1_Serialize>("tavern_import_chat_jsonl_v1", { input }, options),
+	tavernPreviewChatJsonlV1: (input: TavernImportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernChatImportPreviewV1_Serialize>("tavern_preview_chat_jsonl_v1", { input }, options),
+	tavernReplaceChatJsonlV1: (input: TavernChatReplaceInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernImportChatJsonlResultV1_Serialize>("tavern_replace_chat_jsonl_v1", { input }, options),
 	tavernExportChatJsonlV1: (input: TavernExportChatJsonlInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TavernExportResultV1>("tavern_export_chat_jsonl_v1", { input }, options),
 	slashListCommandsV1: (options?: InvokeOptions) => __TAURI_INVOKE<SlashCommandSpecV1[]>("slash_list_commands_v1", undefined, options),
 	slashExecuteV1: (input: SlashExecuteInputV1_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SlashExecuteResultV1_Serialize>("slash_execute_v1", { input }, options),
@@ -6468,11 +6470,22 @@ export type TavernArchiveCheckedInputV1_Serialize = {
 };
 
 /**  A source row needing a decision before the archive may write anything. */
-export type TavernArchiveCollisionV1 = {
+export type TavernArchiveCollisionV1 = TavernArchiveCollisionV1_Serialize | TavernArchiveCollisionV1_Deserialize;
+
+/**  A source row needing a decision before the archive may write anything. */
+export type TavernArchiveCollisionV1_Deserialize = {
 	key: string,
 	name: string,
 	kind: string,
-	matches: TavernImportConflictV1[],
+	matches: TavernImportConflictV1_Deserialize[],
+};
+
+/**  A source row needing a decision before the archive may write anything. */
+export type TavernArchiveCollisionV1_Serialize = {
+	key: string,
+	name: string,
+	kind: string,
+	matches: TavernImportConflictV1_Serialize[],
 };
 
 /**  Counts of one import or export. `warnings` names what was left out. */
@@ -6493,13 +6506,13 @@ export type TavernArchiveDecisionV1 = TavernArchiveDecisionV1_Serialize | Tavern
 export type TavernArchiveDecisionV1_Deserialize = {
 	key: string,
 	action: TavernArchiveActionV1,
-	target?: TavernImportConflictV1 | null,
+	target?: TavernImportConflictV1_Deserialize | null,
 };
 
 export type TavernArchiveDecisionV1_Serialize = {
 	key: string,
 	action: TavernArchiveActionV1,
-	target: TavernImportConflictV1 | null,
+	target: TavernImportConflictV1_Serialize | null,
 };
 
 export type TavernArchiveExportInputV1 = TavernArchiveExportInputV1_Serialize | TavernArchiveExportInputV1_Deserialize;
@@ -6526,10 +6539,44 @@ export type TavernArchiveImportResultV1 = {
 
 export type TavernArchiveKindV1 = "charx" | "user_folder";
 
-export type TavernArchivePreviewV1 = {
+export type TavernArchivePreviewV1 = TavernArchivePreviewV1_Serialize | TavernArchivePreviewV1_Deserialize;
+
+export type TavernArchivePreviewV1_Deserialize = {
 	/**  SHA-256 of the staged archive bytes, not its host file path. */
 	fingerprint: string,
-	collisions: TavernArchiveCollisionV1[],
+	collisions: TavernArchiveCollisionV1_Deserialize[],
+};
+
+export type TavernArchivePreviewV1_Serialize = {
+	/**  SHA-256 of the staged archive bytes, not its host file path. */
+	fingerprint: string,
+	collisions: TavernArchiveCollisionV1_Serialize[],
+};
+
+export type TavernChatImportPreviewV1 = TavernChatImportPreviewV1_Serialize | TavernChatImportPreviewV1_Deserialize;
+
+export type TavernChatImportPreviewV1_Deserialize = {
+	fingerprint: string,
+	matches: TavernImportConflictV1_Deserialize[],
+};
+
+export type TavernChatImportPreviewV1_Serialize = {
+	fingerprint: string,
+	matches: TavernImportConflictV1_Serialize[],
+};
+
+export type TavernChatReplaceInputV1 = TavernChatReplaceInputV1_Serialize | TavernChatReplaceInputV1_Deserialize;
+
+export type TavernChatReplaceInputV1_Deserialize = {
+	input: TavernImportChatJsonlInputV1_Deserialize,
+	fingerprint: string,
+	target: TavernImportConflictV1_Deserialize,
+};
+
+export type TavernChatReplaceInputV1_Serialize = {
+	input: TavernImportChatJsonlInputV1_Serialize,
+	fingerprint: string,
+	target: TavernImportConflictV1_Serialize,
 };
 
 export type TavernDetectedKindV1 = "character" | "preset" | "lorebook" | "regex" | "quick_reply";
@@ -6627,10 +6674,22 @@ export type TavernImportChatJsonlResultV1_Serialize = {
 	warnings: string[],
 };
 
-export type TavernImportConflictV1 = {
+export type TavernImportConflictV1 = TavernImportConflictV1_Serialize | TavernImportConflictV1_Deserialize;
+
+export type TavernImportConflictV1_Deserialize = {
 	id: string,
 	name: string,
 	updatedAtMs: string,
+	/**  Only eligible chat targets contain a preview token. A missing token never authorizes replacement. */
+	chatReplaceToken?: string | null,
+};
+
+export type TavernImportConflictV1_Serialize = {
+	id: string,
+	name: string,
+	updatedAtMs: string,
+	/**  Only eligible chat targets contain a preview token. A missing token never authorizes replacement. */
+	chatReplaceToken?: string,
 };
 
 export type TavernImportInputV1 = TavernImportInputV1_Serialize | TavernImportInputV1_Deserialize;
@@ -6642,7 +6701,7 @@ export type TavernImportInputV1_Deserialize = {
 	scope?: LibraryScopeV1 | null,
 	scopeId?: string | null,
 	/**  Explicitly selected active row from a previous preview. */
-	overwrite?: TavernImportConflictV1 | null,
+	overwrite?: TavernImportConflictV1_Deserialize | null,
 };
 
 export type TavernImportInputV1_Serialize = {
@@ -6652,7 +6711,7 @@ export type TavernImportInputV1_Serialize = {
 	scope: LibraryScopeV1 | null,
 	scopeId: string | null,
 	/**  Explicitly selected active row from a previous preview. */
-	overwrite: TavernImportConflictV1 | null,
+	overwrite: TavernImportConflictV1_Serialize | null,
 };
 
 export type TavernImportResultV1 = TavernImportResultV1_Serialize | TavernImportResultV1_Deserialize;
