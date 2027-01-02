@@ -246,7 +246,7 @@ describe("수집 흐름과 전역 EPUB 내보내기 대화상자 (7개 UX 인수
 		const dialog = within(await screen.findByRole("dialog", { name: "EPUB 전자책 내보내기" }));
 
 		// UX6: External sharing privacy notice is ALWAYS visible before saving
-		expect(dialog.getByRole("note")).toHaveTextContent(/재배포 권한을 보장하지 않습니다/);
+		expect(dialog.getByRole("note")).toHaveTextContent(/외부로 공유하기 전에 저작권과 개인정보를 확인해 주세요/);
 
 		// Android recovery banner is visible and acknowledgeable
 		expect(await dialog.findByText(/이전 EPUB 저장 복구 안내/)).toBeInTheDocument();
