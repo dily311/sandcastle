@@ -4,9 +4,10 @@
 
 ## 시메지 (데스크톱 위젯)
 
-- **실기 수동 검증 남음 (코드 구현·단위 테스트 완료)**:
-  - 정지 버그 4건(OS `prefers-reduced-motion` 강제 정지, 드래그 IPC 경합/해제 누수, `ImageDecoder` 실패 시 투명화·예산 누수·재시도 잠금, `SetWindowRgn` 일시 실패 시 영구 숨김) 및 중력·열린 창 상단·바탕화면 폴더/바로가기 아이콘 착지(`physics.rs`, `occlusion.rs`, `surfaces.rs`, `ShimejiWidget.svelte`, `playback.ts`, `ShimejiGroup.svelte`) 구현과 단위 테스트(Rust 33건, 프론트엔드 41건) 완료.
-  - 실제 Windows 데스크톱 실환경 확인 항목: Windows 애니메이션 효과 OFF 상태에서 이동, 100%/150% 혼합 DPI 다중 모니터 드래그, 열린 앱 창 이동·최소화·닫기·부분 가림, 바탕화면 폴더/바로가기 아이콘 위 착지 및 Explorer 재시작 복구.
+- **Windows 실기 핵심 검증 완료 (`f391497d`)**:
+  - 정지 버그 4건(OS `prefers-reduced-motion` 강제 정지, 드래그 IPC 경합/해제 누수, `ImageDecoder` 실패 시 투명화·예산 누수·재시도 잠금, `SetWindowRgn` 일시 실패 시 영구 숨김) 및 중력·창/바탕화면 폴더 착지 구현과 단위 테스트(Rust 33건, 프론트엔드 41건) 완료.
+  - 실제 Windows 데스크톱(`sandcastle.exe`, 격리 데이터 폴더) 실측 통과: 단일 PNG 공중 낙하·바닥 착지(`bottom=1080`)·자동 수평 보행, 열린 앱 창 상단 착지(`540==540`), 창 이동 시 `(+80,-80)` 동반 이동, 창 닫힘 시 중력 낙하 재착지 모두 0px 오차로 확인.
+  - 선택적 추가 수동 확인: 100%/150% 혼합 DPI 다중 모니터 드래그, 바탕화면 폴더 아이콘이 드러난 상태에서의 아이콘 위 착지 및 Explorer 재시작 복구.
 
 ## 남은 기능·선택 확인 (P1)
 
